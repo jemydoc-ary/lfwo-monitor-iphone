@@ -15,8 +15,7 @@ from pypdf import PdfReader
 BASE = "https://www.lfwo-dz.net"
 PAGES = [
     BASE,
-    BASE + "/bulletins",
-    BASE + "/category/bulletins",
+    BASE + "/archives.php",
 ]
 
 DOSSIER = "data"
