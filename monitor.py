@@ -2,19 +2,21 @@ import os
 import re
 import json
 import unicodedata
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 from urllib.parse import urljoin, urlparse, unquote
 
 import requests
 from bs4 import BeautifulSoup
 from docx import Document
+from docx.text.paragraph import Paragraph
+from docx.table import Table
 from pypdf import PdfReader
 
 
-# --------------------------------------------------
+# ==================================================
 # CONFIGURATION
-# --------------------------------------------------
+# ==================================================
 
 BASE = "https://www.lfwo-dz.net"
 
@@ -24,6 +26,14 @@ PAGES = [
 ]
 
 DOSSIER_DATA = "data"
+
+FICHIER_HISTORIQUE = os.path.join(
+    DOSSIER_DATA, "historique.json"
+)
+
+FICHIER_MODIFICATIONS = os.path.join(
+    DOSSIER_DATA, "modifications.json"
+)
 
 EQUIPES = {
     "NST": [
@@ -43,26 +53,25 @@ EQUIPES = {
 
 CATEGORIES_JEUNES = ["U15", "U17", "U20"]
 
-HEADERS_HTTP = {
-    "User-Agent": "Mozilla/5.0 (compatible; LFWO-Monitor/1.0)"
-}
-
-SESSION = requests.Session()
-SESSION.headers.update(HEADERS_HTTP)
-
 ZONE = ZoneInfo("Africa/Algiers")
 
+SESSION = requests.Session()
+SESSION.headers.update({
+    "User-Agent": "Mozilla/5.0 (compatible; LFWO-Monitor/2.0)"
+})
 
-# --------------------------------------------------
+
+# ==================================================
 # NORMALISATION
-# --------------------------------------------------
+# ==================================================
 
 def chiffres_arabes(texte):
-    conversion = str.maketrans(
-        "٠١٢٣٤٥٦٧٨٩",
-        "0123456789"
+    return str(texte).translate(
+        str.maketrans(
+            "٠١٢٣٤٥٦٧٨٩",
+            "0123456789"
+        )
     )
-    return str(texte).translate(conversion)
 
 
 def normaliser(texte):
@@ -83,106 +92,82 @@ def normaliser(texte):
 
 def nettoyer_cellule(texte):
     texte = chiffres_arabes(str(texte or ""))
-    texte = re.sub(r"\s+", " ", texte)
-    return texte.strip()
+    return re.sub(r"\s+", " ", texte).strip()
 
 
 def contient_equipe(texte, club):
-    texte_normalise = normaliser(texte)
+    texte = normaliser(texte)
 
-    for alias in EQUIPES[club]:
-        alias_normalise = normaliser(alias)
-
-        if alias_normalise and alias_normalise in texte_normalise:
-            return True
-
-    return False
+    return any(
+        normaliser(alias) in texte
+        for alias in EQUIPES[club]
+    )
 
 
-# --------------------------------------------------
-# DATES ET HORAIRES
-# --------------------------------------------------
+# ==================================================
+# DATE DE PUBLICATION DU BULLETIN
+# ==================================================
 
-def analyser_date(texte):
-    texte = chiffres_arabes(str(texte or ""))
+def date_publication(url):
+    nom = unquote(
+        os.path.basename(urlparse(url).path)
+    )
 
-    formats = [
-        "%d/%m/%Y",
-        "%d-%m-%Y",
-        "%d.%m.%Y",
-        "%Y-%m-%d",
-        "%d/%m/%y",
-    ]
+    correspondance = re.search(
+        r"(\d{2})-(\d{2})-(20\d{2})[-_](\d{2})[-:](\d{2})[-:](\d{2})",
+        nom
+    )
 
-    for fmt in formats:
+    if correspondance:
+        jour, mois, annee, heure, minute, seconde = (
+            correspondance.groups()
+        )
+
         try:
-            return datetime.strptime(
-                texte.strip(),
-                fmt
-            ).date().isoformat()
+            return datetime(
+                int(annee),
+                int(mois),
+                int(jour),
+                int(heure),
+                int(minute),
+                int(seconde),
+                tzinfo=ZONE
+            )
         except ValueError:
             pass
 
-    # Recherche d'une date dans une cellule plus longue
+    # Repli si le nom ne contient que la date
     correspondance = re.search(
-        r"(\d{1,2})[/-](\d{1,2})[/-](20\d{2})",
-        texte
+        r"(\d{2})-(\d{2})-(20\d{2})",
+        nom
     )
 
     if correspondance:
         jour, mois, annee = correspondance.groups()
 
         try:
-            return date(
+            return datetime(
                 int(annee),
                 int(mois),
-                int(jour)
-            ).isoformat()
+                int(jour),
+                tzinfo=ZONE
+            )
         except ValueError:
             pass
 
     return None
 
 
-def analyser_heure(texte):
+# ==================================================
+# DATES ET HORAIRES DES MATCHS
+# ==================================================
+
+def analyser_date(texte):
     texte = chiffres_arabes(str(texte or ""))
-    texte = normaliser(texte)
 
-    # Exemple : 30سا14 ou 30 سا 14
     correspondance = re.search(
-        r"(\d{1,2})\s*سا\s*(\d{1,2})",
+        r"(\d{1,2})[/-](\d{1,2})[/-](20\d{2})",
         texte
-    )
-
-    if correspondance:
-        minute = int(correspondance.group(1))
-        heure = int(correspondance.group(2))
-
-        if 0 <= heure <= 23 and 0 <= minute <= 59:
-            return f"{heure:02d}:{minute:02d}"
-
-    # Exemple : 14:30 ou 14h30
-    correspondance = re.search(
-        r"(?<!\d)(\d{1,2})\s*[:hH]\s*(\d{2})(?!\d)",
-        texte
-    )
-
-    if correspondance:
-        heure = int(correspondance.group(1))
-        minute = int(correspondance.group(2))
-
-        if 0 <= heure <= 23 and 0 <= minute <= 59:
-            return f"{heure:02d}:{minute:02d}"
-
-    return None
-
-
-def date_publication(url):
-    nom = unquote(os.path.basename(urlparse(url).path))
-
-    correspondance = re.search(
-        r"(\d{2})-(\d{2})-(20\d{2})",
-        nom
     )
 
     if not correspondance:
@@ -200,27 +185,67 @@ def date_publication(url):
         return None
 
 
+def date_valide(date_match, publication):
+    if not date_match or not publication:
+        return False
+
+    ecart = (
+        date_match - publication.date()
+    ).days
+
+    # Tolérance pour les programmations anciennes
+    # et les matchs annoncés à l'avance.
+    return -180 <= ecart <= 120
+
+
+def analyser_heure(texte):
+    texte = normaliser(texte)
+
+    # Format arabe : 30 سا 14
+    correspondance = re.search(
+        r"(\d{1,2})\s*سا\s*(\d{1,2})",
+        texte
+    )
+
+    if correspondance:
+        minute = int(correspondance.group(1))
+        heure = int(correspondance.group(2))
+
+        if 0 <= heure <= 23 and 0 <= minute <= 59:
+            return f"{heure:02d}:{minute:02d}"
+
+    # Formats 14:30 ou 14h30
+    correspondance = re.search(
+        r"(?<!\d)(\d{1,2})\s*[:h]\s*(\d{2})(?!\d)",
+        texte
+    )
+
+    if correspondance:
+        heure = int(correspondance.group(1))
+        minute = int(correspondance.group(2))
+
+        if 0 <= heure <= 23 and 0 <= minute <= 59:
+            return f"{heure:02d}:{minute:02d}"
+
+    return None
+
+
 def statut_match(date_match, heure_match):
-    try:
-        date_heure = datetime.strptime(
-            f"{date_match} {heure_match or '00:00'}",
-            "%Y-%m-%d %H:%M"
-        ).replace(tzinfo=ZONE)
+    date_heure = datetime.strptime(
+        f"{date_match} {heure_match}",
+        "%Y-%m-%d %H:%M"
+    ).replace(tzinfo=ZONE)
 
-        maintenant = datetime.now(ZONE)
-
-        if date_heure < maintenant:
-            return "passé"
-
-        return "à venir"
-
-    except Exception:
-        return "date inconnue"
+    return (
+        "à venir"
+        if date_heure > datetime.now(ZONE)
+        else "passé"
+    )
 
 
-# --------------------------------------------------
+# ==================================================
 # RECHERCHE DES DOCUMENTS
-# --------------------------------------------------
+# ==================================================
 
 def recuperer_documents():
     documents = {}
@@ -239,11 +264,7 @@ def recuperer_documents():
             )
 
             for lien in soup.find_all("a", href=True):
-                url = urljoin(
-                    page,
-                    lien["href"]
-                )
-
+                url = urljoin(page, lien["href"])
                 chemin = urlparse(url).path.lower()
 
                 if chemin.endswith((".docx", ".pdf", ".doc")):
@@ -260,9 +281,9 @@ def recuperer_documents():
     return list(documents.values())
 
 
-# --------------------------------------------------
-# EXTRACTION DU TEXTE WORD
-# --------------------------------------------------
+# ==================================================
+# EXTRACTION WORD
+# ==================================================
 
 def telecharger_document(url):
     reponse = SESSION.get(
@@ -275,20 +296,15 @@ def telecharger_document(url):
 
 
 def extraire_tableaux_docx(contenu):
-    chemin_temporaire = "document_temporaire.docx"
+    chemin = "document_temporaire.docx"
 
-    with open(chemin_temporaire, "wb") as fichier:
+    with open(chemin, "wb") as fichier:
         fichier.write(contenu)
 
-    document = Document(chemin_temporaire)
+    document = Document(chemin)
 
     tableaux = []
     paragraphes_precedents = []
-
-    # Parcours dans l'ordre réel du document :
-    # paragraphes et tableaux
-    from docx.text.paragraph import Paragraph
-    from docx.table import Table
 
     for element in document.element.body.iterchildren():
 
@@ -298,9 +314,7 @@ def extraire_tableaux_docx(contenu):
                 document
             )
 
-            texte = nettoyer_cellule(
-                paragraphe.text
-            )
+            texte = nettoyer_cellule(paragraphe.text)
 
             if texte:
                 paragraphes_precedents.append(texte)
@@ -314,12 +328,10 @@ def extraire_tableaux_docx(contenu):
             lignes = []
 
             for ligne in tableau.rows:
-                cellules = [
+                lignes.append([
                     nettoyer_cellule(cellule.text)
                     for cellule in ligne.cells
-                ]
-
-                lignes.append(cellules)
+                ])
 
             tableaux.append({
                 "lignes": lignes,
@@ -331,27 +343,21 @@ def extraire_tableaux_docx(contenu):
     return tableaux
 
 
-# --------------------------------------------------
-# IDENTIFICATION DES TABLEAUX DE PROGRAMMATION
-# --------------------------------------------------
+# ==================================================
+# IDENTIFICATION DES TABLEAUX
+# ==================================================
 
 def est_tableau_programmation(tableau):
     contexte = normaliser(
         tableau.get("contexte", "")
     )
 
-    contenu = " ".join(
-        " ".join(ligne)
-        for ligne in tableau["lignes"][:6]
+    contenu = normaliser(
+        " ".join(
+            " ".join(ligne)
+            for ligne in tableau["lignes"][:6]
+        )
     )
-
-    texte = normaliser(contenu)
-
-    mots_programmation = [
-        "برمجة",
-        "programmation",
-        "programation",
-    ]
 
     mots_resultats = [
         "نتائج",
@@ -359,15 +365,19 @@ def est_tableau_programmation(tableau):
         "resultat",
     ]
 
-    # Une table clairement identifiée comme résultats est ignorée
+    mots_programmation = [
+        "برمجة",
+        "programmation",
+        "programation",
+    ]
+
     if any(mot in contexte for mot in mots_resultats):
         return False
 
-    # On privilégie les titres explicites de programmation
     if any(mot in contexte for mot in mots_programmation):
         return True
 
-    if any(mot in texte for mot in mots_programmation):
+    if any(mot in contenu for mot in mots_programmation):
         return True
 
     return False
@@ -387,16 +397,16 @@ def detecter_categorie_jeunes(tableau):
     )
 
 
-# --------------------------------------------------
+# ==================================================
 # EXTRACTION DES MATCHS
-# --------------------------------------------------
+# ==================================================
 
-def trouver_cellule_date(cellules):
+def trouver_date_dans_ligne(cellules, publication):
     for index, cellule in enumerate(cellules):
         valeur = analyser_date(cellule)
 
-        if valeur:
-            return index, valeur
+        if valeur and date_valide(valeur, publication):
+            return index, valeur.isoformat()
 
     return None, None
 
@@ -404,26 +414,29 @@ def trouver_cellule_date(cellules):
 def extraire_matchs_tableau(tableau, document, url):
     resultats = []
 
-    lignes = tableau["lignes"]
-
     if not est_tableau_programmation(tableau):
+        return resultats
+
+    publication = date_publication(url)
+
+    if not publication:
         return resultats
 
     jeunesse = detecter_categorie_jeunes(tableau)
 
-    for cellules in lignes:
+    for cellules in tableau["lignes"]:
 
         if not cellules:
             continue
 
-        index_date, date_match = trouver_cellule_date(
-            cellules
+        index_date, date_match = trouver_date_dans_ligne(
+            cellules,
+            publication
         )
 
-        if date_match is None:
+        if not date_match:
             continue
 
-        # Identifier NST ou CFO dans la ligne
         club = None
         index_equipe = None
 
@@ -440,20 +453,10 @@ def extraire_matchs_tableau(tableau, document, url):
         if not club:
             continue
 
-        # Les tableaux connus placent les deux équipes
-        # après la date : visiteur puis domicile.
-        # On conserve une vérification de structure.
         if jeunesse:
+
             if len(cellules) < 7:
                 continue
-
-            if index_date >= len(cellules) - 3:
-                continue
-
-            # Structure habituelle :
-            # U15 | U17 | U20 | date |
-            # code visiteur | nom visiteur |
-            # code domicile | nom domicile | stade
 
             if index_equipe in (4, 5):
                 domicile_exterieur = "visiteur"
@@ -472,16 +475,13 @@ def extraire_matchs_tableau(tableau, document, url):
                 cellules[debut_adversaire:fin_adversaire]
             ).strip()
 
-            stade = cellules[-1] if cellules else ""
+            stade = cellules[-1]
 
-            horaires = cellules[:3]
+            for position, categorie in enumerate(CATEGORIES_JEUNES):
 
-            for position, categorie in enumerate(
-                CATEGORIES_JEUNES
-            ):
                 heure = (
-                    analyser_heure(horaires[position])
-                    if position < len(horaires)
+                    analyser_heure(cellules[position])
+                    if position < len(cellules)
                     else None
                 )
 
@@ -498,71 +498,52 @@ def extraire_matchs_tableau(tableau, document, url):
                     "stade": stade,
                     "document": document,
                     "url": url,
-                    "statut": statut_match(
-                        date_match,
-                        heure
-                    ),
+                    "publication": publication.isoformat(),
                 })
 
         else:
+
             if len(cellules) < 6:
                 continue
 
-            heure = None
-
-            # Dans le tableau seniors habituel :
-            # heure | date | visiteur | visiteur arabe |
-            # domicile | domicile arabe | stade
-
-            if cellules:
-                heure = analyser_heure(cellules[0])
+            heure = analyser_heure(cellules[0])
 
             if not heure:
                 continue
 
             if index_equipe in (2, 3):
                 domicile_exterieur = "visiteur"
-                adversaire = " ".join(
-                    cellules[4:6]
-                ).strip()
+                adversaire = " ".join(cellules[4:6])
 
             elif index_equipe in (4, 5):
                 domicile_exterieur = "domicile"
-                adversaire = " ".join(
-                    cellules[2:4]
-                ).strip()
+                adversaire = " ".join(cellules[2:4])
 
             else:
                 continue
-
-            stade = cellules[-1]
 
             resultats.append({
                 "club": club,
                 "categorie": "Seniors",
                 "date": date_match,
                 "heure": heure,
-                "adversaire": adversaire,
+                "adversaire": adversaire.strip(),
                 "domicile_exterieur": domicile_exterieur,
-                "stade": stade,
+                "stade": cellules[-1],
                 "document": document,
                 "url": url,
-                "statut": statut_match(
-                    date_match,
-                    heure
-                ),
+                "publication": publication.isoformat(),
             })
 
     return resultats
 
 
-# --------------------------------------------------
-# TRAITEMENT DES DOCUMENTS
-# --------------------------------------------------
+# ==================================================
+# ANALYSE DES DOCUMENTS
+# ==================================================
 
 def analyser_docx(document):
-    url = document["url"]
-    contenu = telecharger_document(url)
+    contenu = telecharger_document(document["url"])
 
     tableaux = extraire_tableaux_docx(contenu)
 
@@ -573,7 +554,7 @@ def analyser_docx(document):
             extraire_matchs_tableau(
                 tableau,
                 document["nom"],
-                url
+                document["url"]
             )
         )
 
@@ -581,29 +562,169 @@ def analyser_docx(document):
 
 
 def analyser_pdf(document):
-    url = document["url"]
-    contenu = telecharger_document(url)
+    contenu = telecharger_document(document["url"])
 
-    chemin_temporaire = "document_temporaire.pdf"
+    chemin = "document_temporaire.pdf"
 
-    with open(chemin_temporaire, "wb") as fichier:
+    with open(chemin, "wb") as fichier:
         fichier.write(contenu)
 
-    lecteur = PdfReader(chemin_temporaire)
+    lecteur = PdfReader(chemin)
 
-    texte = " ".join(
+    return " ".join(
         page.extract_text() or ""
         for page in lecteur.pages
     )
 
-    # Le PDF est extrait pour contrôle,
-    # mais son tableau n'est pas encore converti en matchs.
-    return texte
+
+# ==================================================
+# IDENTIFICATION ET DEDOUBLONNAGE
+# ==================================================
+
+def cle_match(match):
+    return "|".join([
+        match["club"],
+        match["categorie"],
+        normaliser(match["adversaire"]),
+    ])
 
 
-# --------------------------------------------------
+def choisir_programmation_la_plus_recente(matchs):
+    selection = {}
+
+    for match in matchs:
+        cle = cle_match(match)
+
+        ancienne = selection.get(cle)
+
+        if ancienne is None:
+            selection[cle] = match
+            continue
+
+        date_nouvelle = match.get("publication", "")
+        date_ancienne = ancienne.get("publication", "")
+
+        if date_nouvelle > date_ancienne:
+            selection[cle] = match
+
+    return list(selection.values())
+
+
+# ==================================================
+# HISTORIQUE ET DETECTION DES MODIFICATIONS
+# ==================================================
+
+def charger_json(chemin, valeur_defaut):
+    if not os.path.exists(chemin):
+        return valeur_defaut
+
+    try:
+        with open(
+            chemin,
+            "r",
+            encoding="utf-8"
+        ) as fichier:
+            return json.load(fichier)
+
+    except Exception:
+        return valeur_defaut
+
+
+def enregistrer_json(chemin, donnees):
+    with open(
+        chemin,
+        "w",
+        encoding="utf-8"
+    ) as fichier:
+        json.dump(
+            donnees,
+            fichier,
+            ensure_ascii=False,
+            indent=2
+        )
+
+
+def comparer_avec_historique(matchs_actuels):
+    ancien_historique = charger_json(
+        FICHIER_HISTORIQUE,
+        {}
+    )
+
+    nouveau_historique = {}
+    modifications = []
+
+    champs_a_comparer = [
+        "date",
+        "heure",
+        "stade",
+        "domicile_exterieur",
+    ]
+
+    for match in matchs_actuels:
+        cle = cle_match(match)
+
+        ancien = ancien_historique.get(cle)
+
+        if ancien:
+            changements = {}
+
+            for champ in champs_a_comparer:
+                ancienne_valeur = ancien.get(champ)
+                nouvelle_valeur = match.get(champ)
+
+                if ancienne_valeur != nouvelle_valeur:
+                    changements[champ] = {
+                        "ancienne_valeur": ancienne_valeur,
+                        "nouvelle_valeur": nouvelle_valeur,
+                    }
+
+            if changements:
+                modifications.append({
+                    "type": "modification",
+                    "club": match["club"],
+                    "categorie": match["categorie"],
+                    "adversaire": match["adversaire"],
+                    "changements": changements,
+                    "ancien_document": ancien.get("document"),
+                    "nouveau_document": match.get("document"),
+                    "url": match.get("url"),
+                })
+
+        else:
+            modifications.append({
+                "type": "nouveau_match",
+                "club": match["club"],
+                "categorie": match["categorie"],
+                "adversaire": match["adversaire"],
+                "date": match["date"],
+                "heure": match["heure"],
+                "stade": match["stade"],
+                "document": match["document"],
+                "url": match["url"],
+            })
+
+        nouveau_historique[cle] = match
+
+    enregistrer_json(
+        FICHIER_HISTORIQUE,
+        nouveau_historique
+    )
+
+    enregistrer_json(
+        FICHIER_MODIFICATIONS,
+        {
+            "checked_at": datetime.now(ZONE).isoformat(),
+            "nombre_modifications": len(modifications),
+            "modifications": modifications,
+        }
+    )
+
+    return modifications
+
+
+# ==================================================
 # EXECUTION PRINCIPALE
-# --------------------------------------------------
+# ==================================================
 
 def main():
     os.makedirs(
@@ -613,9 +734,8 @@ def main():
 
     documents = recuperer_documents()
 
-    resultats = []
+    resultats_bruts = []
     erreurs = []
-
     analyses = 0
 
     for document in documents:
@@ -623,17 +743,14 @@ def main():
 
         try:
             if nom.endswith(".docx"):
-                matchs = analyser_docx(document)
-                resultats.extend(matchs)
+                resultats_bruts.extend(
+                    analyser_docx(document)
+                )
                 analyses += 1
 
             elif nom.endswith(".pdf"):
                 analyser_pdf(document)
                 analyses += 1
-
-            else:
-                # Les anciens fichiers .doc ne sont pas analysés
-                continue
 
         except Exception as erreur:
             erreurs.append({
@@ -642,26 +759,32 @@ def main():
                 "erreur": str(erreur),
             })
 
-    # Suppression des doublons exacts
-    uniques = {}
+    # Conserver la programmation la plus récente
+    tous_matchs = choisir_programmation_la_plus_recente(
+        resultats_bruts
+    )
 
-    for match in resultats:
-        cle = (
-            match["club"],
-            match["categorie"],
+    # Comparer avec l'exécution précédente
+    modifications = comparer_avec_historique(
+        tous_matchs
+    )
+
+    maintenant = datetime.now(ZONE)
+
+    # Ne montrer dans le rapport principal
+    # que les matchs encore à venir
+    matchs_a_venir = []
+
+    for match in tous_matchs:
+        match["statut"] = statut_match(
             match["date"],
-            match["heure"],
-            normaliser(match["adversaire"]),
-            normaliser(match["stade"]),
-            match["url"],
+            match["heure"]
         )
 
-        uniques[cle] = match
+        if match["statut"] == "à venir":
+            matchs_a_venir.append(match)
 
-    resultats = list(uniques.values())
-
-    # Tri chronologique
-    resultats.sort(
+    matchs_a_venir.sort(
         key=lambda x: (
             x["date"],
             x["heure"],
@@ -670,46 +793,31 @@ def main():
         )
     )
 
-    maintenant = datetime.now(ZONE).isoformat()
-
     rapport = {
-        "checked_at": maintenant,
+        "version": "2.0",
+        "checked_at": maintenant.isoformat(),
         "documents_recenses": len(documents),
         "documents_analyses": analyses,
         "erreurs_extraction": len(erreurs),
-        "resultats": resultats,
+        "matchs_extraits": len(tous_matchs),
+        "matchs_a_venir": len(matchs_a_venir),
+        "nombre_modifications": len(modifications),
+        "resultats": matchs_a_venir,
         "erreurs": erreurs,
-        "avertissements": [],
     }
 
-    catalogue = {
-        "checked_at": maintenant,
-        "documents": documents,
-    }
-
-    with open(
+    enregistrer_json(
         os.path.join(DOSSIER_DATA, "rapport.json"),
-        "w",
-        encoding="utf-8"
-    ) as fichier:
-        json.dump(
-            rapport,
-            fichier,
-            ensure_ascii=False,
-            indent=2
-        )
+        rapport
+    )
 
-    with open(
+    enregistrer_json(
         os.path.join(DOSSIER_DATA, "catalogue.json"),
-        "w",
-        encoding="utf-8"
-    ) as fichier:
-        json.dump(
-            catalogue,
-            fichier,
-            ensure_ascii=False,
-            indent=2
-        )
+        {
+            "checked_at": maintenant.isoformat(),
+            "documents": documents,
+        }
+    )
 
     print(json.dumps(
         rapport,
