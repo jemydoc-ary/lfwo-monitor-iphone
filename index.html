@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>LFWO Monitor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:search" content="Application de suivi des programmations de football de la Ligue de la Wilaya d’Oran pour les clubs NST et CFO : calendrier, rectificatifs, documents officiels.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="LFWO">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#15803d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="data:image/png;base64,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">
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--tx:#14201a;--mut:#5d6b64;--bd:#dfe5e1;--nst:#15803d;--cfo:#c2410c;--acc:#15803d;--warn:#b45309;--bad:#b91c1c}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1411;--card:#18211c;--tx:#e8efea;--mut:#9aaaa1;--bd:#2a3730;--nst:#4ade80;--cfo:#fb923c;--acc:#22c55e;--warn:#fbbf24;--bad:#f87171}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif}
+header{position:sticky;top:0;z-index:5;background:#15803d;color:#fff;padding:env(safe-area-inset-top,0) 0 0}
+header h1{margin:0;font-size:18px;padding:10px 14px 6px;display:flex;justify-content:space-between;align-items:center}
+header h1 small{font-weight:400;opacity:.85;font-size:12px}
+nav{display:flex;overflow-x:auto;gap:2px;padding:0 8px 6px;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{flex:none;border:0;background:transparent;color:#fff;opacity:.75;font-size:14px;padding:8px 11px;border-radius:18px}
+nav button.on{background:rgba(255,255,255,.22);opacity:1;font-weight:600}
+main{padding:12px 12px calc(30px + env(safe-area-inset-bottom,0));max-width:700px;margin:auto}
+h2{font-size:15px;margin:18px 2px 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.card{background:var(--card);border:1px solid var(--bd);border-left:5px solid var(--bd);border-radius:12px;padding:10px 12px;margin:8px 0}
+.card.NST{border-left-color:var(--nst)}.card.CFO{border-left-color:var(--cfo)}
+.top{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.badge{font-weight:700;font-size:12px;color:#fff;padding:2px 8px;border-radius:10px}.badge.NST{background:var(--nst);color:#052e16}.badge.CFO{background:var(--cfo);color:#2a0d02}
+.cat{font-weight:600;font-size:13px}
+.st{margin-left:auto;font-size:12px;color:var(--mut)}.st.up{color:var(--acc);font-weight:600}
+.tag{font-size:11px;font-weight:700;padding:2px 7px;border-radius:8px}.tag.mod{background:var(--warn);color:#000}.tag.sus{background:var(--bad);color:#fff}
+.vs{font-size:17px;font-weight:700;margin:4px 0 2px}.vs small{font-weight:400;color:var(--mut);font-size:13px;margin-inline-start:6px}
+.meta{font-size:14px;color:var(--mut)}
+.more{display:none;margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd);font-size:13px}.card.open .more{display:block}
+.more a{color:var(--acc)}.ver{margin:5px 0}.ver.cur{font-weight:600}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tile{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px}.tile b{font-size:24px;display:block}.tile span{font-size:12px;color:var(--mut)}
+.box{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;margin:8px 0}
+.ok{color:var(--acc);font-weight:700}.ko{color:var(--bad);font-weight:700}
+.banner{background:var(--warn);color:#000;border-radius:10px;padding:8px 12px;margin-bottom:8px;font-size:14px}
+.banner.bad{background:var(--bad);color:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.chip{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:16px;padding:6px 12px;font-size:14px}.chip.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.cal .h{font-size:11px;color:var(--mut);padding:2px}
+.cal .d{background:var(--card);border:1px solid var(--bd);border-radius:8px;min-height:46px;padding:3px 0;font-size:13px;color:var(--tx)}
+.cal .d.today{border-color:var(--acc);font-weight:700}.cal .d.sel{background:var(--acc);color:#fff}
+.cal .d i{display:inline-block;width:7px;height:7px;border-radius:50%;margin:1px}.i-NST{background:var(--nst)}.i-CFO{background:var(--cfo)}
+.cal .e{visibility:hidden}
+.mh{display:flex;justify-content:space-between;align-items:center;margin:6px 0}.mh button{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:10px;padding:6px 14px;font-size:18px}
+.ba{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px;margin-top:6px}.ba div{background:var(--bg);border-radius:8px;padding:6px 8px}
+.chg{color:var(--warn);font-weight:700}
+.btn{display:inline-block;border:0;background:var(--acc);color:#fff;border-radius:10px;padding:10px 14px;font-size:15px;margin:4px 6px 4px 0;text-decoration:none}
+.tog{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--bd)}
+pre{white-space:pre-wrap;word-break:break-word;font-size:11px;background:var(--bg);border-radius:8px;padding:8px;max-height:300px;overflow:auto}
+.empty{color:var(--mut);text-align:center;padding:20px 0}
+.doc{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--bd);font-size:14px}.doc small{color:var(--mut);display:block}
+</style>
+</head>
+<body>
+<header><h1>⚽ LFWO Monitor <small id="sub"></small></h1><nav id="nav"></nav></header>
+<main id="view"><div class="empty">Chargement…</div></main>
+<script>
+const RAW="https://raw.githubusercontent.com/jemydoc-ary/lfwo-monitor-iphone/main/data/";
+const ACTIONS="https://github.com/jemydoc-ary/lfwo-monitor-iphone/actions";
+const TABS=[["home","Tableau de bord"],["cal","Calendrier"],["NST","NST"],["CFO","CFO"],["mod","Modifications"],["arch","Archives"],["docs","Documents"],["set","Paramètres"]];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ld=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const sv=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const S={m:[],h:[],st:{},d:{},stades:{},off:false,fail:false,tab:ld("lfwo_tab","home"),cfg:ld("lfwo_cfg",{NST:true,CFO:true}),club:"Tous",cat:"Toutes",cal:new Date(),day:null,ign:false,sh:false};
+async function getJSON(n){
+  for(const base of [RAW,"data/"]){
+    try{const r=await fetch(base+n+".json?t="+Date.now(),{cache:"no-store"});if(r.ok){const j=await r.json();sv("lfwo_"+n,j);return[j,false]}}catch(e){}
+  }
+  const c=ld("lfwo_"+n,null);if(c)return[c,true];throw new Error(n);
+}
+async function loadAll(){
+  S.off=false;S.fail=false;
+  try{S.stades=await (await fetch("stades.json?t="+Date.now())).json()}catch(e){S.stades=ld("lfwo_stades",{})}
+  sv("lfwo_stades",S.stades);
+  for(const [k,n,d] of [["m","matches",[]],["h","history",[]],["st","status",{}],["d","documents",{}]]){
+    try{const [j,off]=await getJSON(n);S[k]=j;if(off)S.off=true}catch(e){S[k]=d;S.fail=true}
+  }
+  render();
+}
+const parseD=m=>new Date(m.date+"T"+(/^\d\d:\d\d$/.test(m.heure)?m.heure:"23:59")+":00");
+const fmtD=(iso,o)=>new Date(iso+"T12:00:00").toLocaleDateString("fr-FR",o||{weekday:"short",day:"numeric",month:"short",year:"numeric"});
+const fmtT=iso=>iso?new Date(iso).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"—";
+const stade=(m)=>S.stades[m.stade_ar]||m.stade||"Non précisé";
+const stv=s=>S.stades[s]||s;
+const suspect=m=>{const v=(m.versions||[]).slice(-1)[0],p=v&&v.date_publication;return p&&(new Date(m.date)-new Date(p.slice(0,10)))/864e5>150};
+const vis=()=>S.m.filter(m=>S.cfg[m.club]);
+const up=m=>parseD(m)>=new Date();
+function card(m){
+  const mod=(m.versions||[]).length>1,u=up(m);
+  const vers=(m.versions||[]).map((v,i,a)=>{const d=S.d[v.document];const last=i===a.length-1;
+    return '<div class="ver '+(last?"cur":"")+'">'+(last?"Version actuelle":"Version "+(i+1))+" — "+esc(fmtD(v.date,{day:"numeric",month:"short"}))+" à "+esc(v.heure)+" · "+esc(stv(v.stade))+" · "+esc(v.lieu)+'<br><small>'+esc(v.label||v.document)+" ("+esc((v.date_publication||"").slice(0,10))+") "+(d&&d.url?'<a href="'+esc(d.url)+'" target="_blank" rel="noopener">Ouvrir le document</a>':"")+"</small></div>"}).join("");
+  return '<div class="card '+m.club+'" onclick="if(event.target.tagName!==\'A\')this.classList.toggle(\'open\')"><div class="top"><span class="badge '+m.club+'">'+m.club+'</span><span class="cat">'+esc(m.categorie)+"</span>"+(mod?'<span class="tag mod">MODIFIÉ</span>':"")+(suspect(m)?'<span class="tag sus">Date suspecte</span>':"")+'<span class="st '+(u?"up":"past")+'">'+(u?"À venir":"Passé")+'</span></div><div class="vs">'+m.club+" – "+esc(m.adversaire)+(m.adversaire_ar&&m.adversaire_ar!=="Non précisé"?'<small dir="auto">'+esc(m.adversaire_ar)+"</small>":"")+'</div><div class="meta">📅 '+esc(fmtD(m.date))+" · ⏰ "+esc(m.heure)+" · "+(m.domicile?"Domicile":"Extérieur")+'</div><div class="meta" dir="auto">🏟 '+esc(stade(m))+'</div><div class="more">'+vers+"</div></div>";
+}
+const cards=l=>l.length?l.map(card).join(""):'<div class="empty">Aucun match.</div>';
+const sortA=l=>l.slice().sort((a,b)=>parseD(a)-parseD(b));
+const chips=(arr,cur,fn)=>'<div class="chips">'+arr.map(x=>'<button class="chip '+(x===cur?"on":"")+'" onclick="'+fn+"('"+x+"')\">"+x+"</button>").join("")+"</div>";
+function filt(l){return l.filter(m=>(S.club==="Tous"||m.club===S.club)&&(S.cat==="Toutes"||m.categorie===S.cat))}
+window.setClub=x=>{S.club=x;S.day=null;render()};window.setCat=x=>{S.cat=x;S.day=null;render()};
+function home(){
+  const st=S.st||{},s=st.statistiques||{},now=Date.now();
+  const nb=Object.values(S.d).filter(d=>d.published_at&&now-new Date(d.published_at)<7*864e5&&d.status!=="ignoré").length;
+  const nm=S.h.filter(e=>e.type==="MODIFIÉ").length,v=vis(),next=c=>sortA(v.filter(m=>m.club===c&&up(m))).slice(0,4);
+  const site=st.site==="OK"?'<span class="ok">● Connecté</span>':'<span class="ko">● '+esc(st.site||"Inconnu")+"</span>";
+  let h=(S.fail?'<div class="banner bad">Données introuvables : lancez une vérification (Paramètres).</div>':"")+(S.off?'<div class="banner">Mode hors ligne : données enregistrées lors de la dernière connexion.</div>':"")+((st.alertes||[]).map(a=>'<div class="banner bad">'+esc(a)+"</div>").join(""));
+  h+='<div class="box"><b>Dernière vérification</b><br>'+esc(fmtT(st.derniere_verification))+"<br>Site LFWO : "+site+"</div>";
+  h+='<div class="tiles"><div class="tile"><b>'+nb+'</b><span>Nouveaux bulletins (7 jours)</span></div><div class="tile"><b>'+nm+'</b><span>Modifications détectées</span></div><div class="tile"><b>'+v.filter(up).length+'</b><span>Matchs à venir</span></div><div class="tile"><b>'+(s.documents_recenses||0)+'</b><span>Documents recensés</span></div></div>';
+  for(const c of ["NST","CFO"])if(S.cfg[c])h+="<h2>Prochains matchs "+c+"</h2>"+cards(next(c));
+  const sus=v.filter(suspect);if(sus.length)h+="<h2>À vérifier</h2>"+cards(sus);
+  return h;
+}
+function cal(){
+  const y=S.cal.getFullYear(),mo=S.cal.getMonth(),l=filt(vis()).filter(m=>{const d=new Date(m.date+"T12:00:00");return d.getFullYear()===y&&d.getMonth()===mo});
+  const by={};l.forEach(m=>(by[+m.date.slice(8)]=by[+m.date.slice(8)]||[]).push(m));
+  const lead=(new Date(y,mo,1).getDay()+6)%7,n=new Date(y,mo+1,0).getDate(),t=new Date();
+  let g=["L","M","M","J","V","S","D"].map(x=>'<div class="h">'+x+"</div>").join("")+'<div class="e"></div>'.repeat(lead);
+  for(let d=1;d<=n;d++){const cl=[...new Set((by[d]||[]).map(m=>m.club))];
+    g+='<button class="d '+(t.getFullYear()===y&&t.getMonth()===mo&&t.getDate()===d?"today ":"")+(S.day===d?"sel":"")+'" onclick="pick('+d+')">'+d+"<br>"+cl.map(c=>'<i class="i-'+c+'"></i>').join("")+"</button>"}
+  const shown=sortA(S.day?(by[S.day]||[]):l);
+  return chips(["Tous","NST","CFO"],S.club,"setClub")+chips(["Toutes","Seniors","U20","U17","U15"],S.cat,"setCat")+'<div class="mh"><button onclick="mv(-1)">‹</button><b>'+esc(S.cal.toLocaleDateString("fr-FR",{month:"long",year:"numeric"}))+'</b><button onclick="mv(1)">›</button></div><div class="cal">'+g+"</div><h2>"+(S.day?"Jour sélectionné":"Liste du mois")+"</h2>"+cards(shown);
+}
+window.mv=n=>{S.cal=new Date(S.cal.getFullYear(),S.cal.getMonth()+n,1);S.day=null;render()};window.pick=d=>{S.day=S.day===d?null:d;render()};
+function club(c){
+  if(!S.cfg[c])return '<div class="empty">Club désactivé dans les Paramètres.</div>';
+  const l=filt(S.m.filter(m=>m.club===c)).filter(m=>true);
+  const cats=["Toutes","Seniors","U20","U17","U15"].map(x=>x);
+  return '<div class="chips">'+cats.map(x=>'<button class="chip '+(x===S.cat?"on":"")+'" onclick="setCat(\''+x+'\')">'+x+"</button>").join("")+"</div><h2>À venir</h2>"+cards(sortA(l.filter(up)))+"<h2>Passés</h2>"+cards(sortA(l.filter(m=>!up(m))).reverse());
+}
+function mods(){
+  const ev=S.h.filter(e=>S.cfg[e.club]),mo=ev.filter(e=>e.type==="MODIFIÉ").reverse(),nw=ev.filter(e=>e.type==="NOUVEAU").reverse().slice(0,15);
+  const L={date:"Date",heure:"Heure",stade:"Stade",lieu:"Domicile / extérieur"};
+  const box=e=>{const ch=e.changements||[];return '<div class="card '+e.club+'"><div class="top"><span class="badge '+e.club+'">'+e.club+'</span><span class="cat">'+esc(e.categorie)+'</span><span class="tag mod">MATCH MODIFIÉ</span></div><div class="vs">'+e.club+" – "+esc(e.adversaire)+'</div><div class="meta">'+esc(e.label||e.document)+" · publié le "+esc((e.date_publication||"").slice(0,10))+'</div><div class="ba"><div><b>Avant</b><br>'+Object.keys(L).map(k=>(ch.includes(k)?'<span class="chg">':"<span>")+L[k]+" : "+esc(k==="date"?fmtD(e.avant[k]):k==="stade"?stv(e.avant[k]):e.avant[k])+"</span>").join("<br>")+'</div><div><b>Après</b><br>'+Object.keys(L).map(k=>(ch.includes(k)?'<span class="chg">':"<span>")+L[k]+" : "+esc(k==="date"?fmtD(e.apres[k]):k==="stade"?stv(e.apres[k]):e.apres[k])+"</span>").join("<br>")+"</div></div></div>"};
+  const nv=e=>'<div class="card '+e.club+'"><div class="top"><span class="badge '+e.club+'">'+e.club+'</span><span class="cat">'+esc(e.categorie)+'</span><span class="tag" style="background:var(--acc);color:#fff">NOUVEAU</span></div><div class="vs">'+e.club+" – "+esc(e.adversaire)+'</div><div class="meta">'+esc(fmtD(e.apres.date))+" à "+esc(e.apres.heure)+" · "+esc(stv(e.apres.stade))+"</div></div>";
+  return "<h2>Rectificatifs</h2>"+(mo.length?mo.map(box).join(""):'<div class="empty">Aucune modification détectée pour le moment.</div>')+"<h2>Dernières programmations</h2>"+(nw.length?nw.map(nv).join(""):'<div class="empty">Rien.</div>');
+}
+function arch(){
+  const l=sortA(vis().filter(m=>!up(m))).reverse(),g={};
+  l.forEach(m=>(g[m.date.slice(0,7)]=g[m.date.slice(0,7)]||[]).push(m));
+  return Object.keys(g).sort().reverse().map(k=>"<h2>"+esc(fmtD(k+"-01",{month:"long",year:"numeric"}))+"</h2>"+cards(g[k])).join("")||'<div class="empty">Aucun match passé.</div>';
+}
+function docs(){
+  let l=Object.values(S.d).sort((a,b)=>(b.published_at||"").localeCompare(a.published_at||""));
+  const nIgn=l.filter(d=>d.status==="ignoré").length;if(!S.ign)l=l.filter(d=>d.status!=="ignoré");
+  return '<div class="box">'+l.length+" document(s) affiché(s)."+(nIgn?' <button class="chip" onclick="S.ign=!S.ign;render()">'+(S.ign?"Masquer":"Afficher")+" les "+nIgn+" anciens .doc ignorés</button>":"")+"</div>"+l.map(d=>'<div class="doc"><div><b>'+esc(d.label||d.id)+"</b><small>"+esc(fmtT(d.published_at))+" · "+esc(d.status)+(d.status==="analysé"?" · "+(d.matches||[]).length+" match(s) NST/CFO":"")+(d.error?" · "+esc(d.error):"")+"</small></div>"+(d.url?'<a class="btn" href="'+esc(d.url)+'" target="_blank" rel="noopener">Ouvrir</a>':"")+"</div>").join("");
+}
+function exp(kind){
+  let txt,name,type="application/json";
+  if(kind==="csv"){type="text/csv";name="lfwo-matchs.csv";txt="club;categorie;date;heure;adversaire;lieu;stade\n"+S.m.map(m=>[m.club,m.categorie,m.date,m.heure,m.adversaire,m.domicile?"Domicile":"Extérieur",stade(m)].join(";")).join("\n")}
+  else{name="lfwo-sauvegarde.json";txt=JSON.stringify({matches:S.m,history:S.h,documents:S.d,status:S.st},null,1)}
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+txt],{type}));a.download=name;a.click();
+}
+window.exp=exp;
+function set(){
+  const st=S.st||{},s=st.statistiques||{},tests=st.tests||[];
+  const sw=c=>'<div class="tog"><span>Suivre '+c+'</span><input type="checkbox" '+(S.cfg[c]?"checked":"")+' onchange="S.cfg.'+c+'=this.checked;sv(\'lfwo_cfg\',S.cfg);">'+"</div>";
+  return "<h2>Clubs suivis</h2><div class='box'>"+sw("NST")+sw("CFO")+"</div><h2>Surveillance</h2><div class='box'>Vérification automatique : chaque jour à 15h00 (heure d’Algérie).<br>Pour vérifier tout de suite : <a class='btn' href='"+ACTIONS+"' target='_blank' rel='noopener'>Lancer sur GitHub</a><br><small>Puis ‘LFWO Monitor’ → ‘Run workflow’. L’heure se règle dans le fichier monitor.yml.</small><br><button class='btn' onclick='loadAll()'>Recharger les données</button></div><h2>Notifications</h2><div class='box'>Pas de notification automatique pour l’instant (Telegram prévu). En attendant, les nouveautés apparaissent dans Modifications.</div><h2>Exporter</h2><div class='box'><button class='btn' onclick=\"exp('json')\">Sauvegarde complète (JSON)</button><button class='btn' onclick=\"exp('csv')\">Matchs (CSV)</button></div><h2>Statistiques</h2><div class='box'>"+Object.keys(s).map(k=>esc(k.replace(/_/g," "))+" : <b>"+esc(s[k])+"</b>").join("<br>")+"</div><h2>Tests</h2><div class='box'>"+(tests.length?tests.map(t=>(t.resultat==="réussi"?'<span class="ok">✓</span> ':'<span class="ko">✗</span> ')+esc(t.test)+(t.resultat==="réussi"?"":" — "+esc(t.resultat))).join("<br>"):"Aucun résultat.")+"</div><h2>Journal de diagnostic</h2><div class='box'><button class='chip' onclick='S.sh=!S.sh;render()'>"+(S.sh?"Masquer":"Afficher")+"</button>"+(S.sh?"<pre>"+esc((st.journal||[]).slice(-80).join("\n"))+"</pre>":"")+((st.erreurs||[]).length?"<br><span class='ko'>"+esc(st.erreurs.join(" | "))+"</span>":"")+"</div>";
+}
+function render(){
+  $("#nav").innerHTML=TABS.map(t=>'<button class="'+(t[0]===S.tab?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+"</button>").join("");
+  $("#sub").textContent=S.off?"hors ligne":"";
+  const f={home,cal,NST:()=>club("NST"),CFO:()=>club("CFO"),mod:mods,arch,docs,set}[S.tab];
+  $("#view").innerHTML=f();
+}
+window.go=t=>{S.tab=t;S.day=null;sv("lfwo_tab",t);render();window.scrollTo(0,0)};
+window.S=S;window.render=render;window.loadAll=loadAll;window.sv=sv;
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+loadAll();
+</script>
+</body>
+</html>
