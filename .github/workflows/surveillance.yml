@@ -1,5 +1,3 @@
-
-
 name: Surveillance LFWO
 
 on:
@@ -11,6 +9,9 @@ on:
 
   schedule:
     - cron: "0 14 * * *"
+
+permissions:
+  contents: write
 
 jobs:
   surveillance:
@@ -30,7 +31,16 @@ jobs:
 
       - name: Verifier le site LFWO
         run: python monitor.py
-      - name: Sauvegarder le catalogue
+
+      - name: Sauvegarder l'historique
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/historique.json data/modifications.json
+          git diff --cached --quiet || git commit -m "Mise a jour historique LFWO"
+          git push
+
+      - name: Sauvegarder les rapports
         uses: actions/upload-artifact@v6
         with:
           name: catalogue-lfwo
