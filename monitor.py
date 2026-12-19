@@ -1,22 +1,26 @@
 
-import requests
-from bs4 import BeautifulSoup
-from urllib.parse import urljoin
-from datetime import datetime, timezone
-from docx import Document
-from pypdf import PdfReader
-from io import BytesIO
-import json
 import os
 import re
+import json
+import requests
 import unicodedata
 
+from datetime import datetime, date
+from zoneinfo import ZoneInfo
+from bs4 import BeautifulSoup
+from docx import Document
+from io import BytesIO
+from pypdf import PdfReader
+
+BASE = "https://www.lfwo-dz.net"
 PAGES = [
-    "https://www.lfwo-dz.net/",
-    "https://www.lfwo-dz.net/archives.php"
+    BASE,
+    BASE + "/bulletins",
+    BASE + "/category/bulletins",
 ]
 
-EXTENSIONS = (".pdf", ".doc", ".docx")
+DOSSIER = "data"
+os.makedirs(DOSSIER, exist_ok=True)
 
 EQUIPES = {
     "NST": [
@@ -29,314 +33,379 @@ EQUIPES = {
     ]
 }
 
-HEADERS = {"User-Agent": "Mozilla/5.0 LFWO-Monitor/2.0"}
+SESSION = requests.Session()
+SESSION.headers.update({
+    "User-Agent": "Mozilla/5.0"
+})
 
+def normaliser(texte):
+    texte = str(texte or "").lower()
+    texte = unicodedata.normalize("NFKD", texte)
+    texte = "".join(
+        c for c in texte
+        if not unicodedata.combining(c)
+    )
+    texte = texte.replace("ـ", "")
+    return re.sub(r"\s+", " ", texte).strip()
 
-def normalize(text):
-    text = unicodedata.normalize("NFKC", str(text)).upper()
-    text = re.sub(r"[\u064B-\u065F\u0670]", "", text)
-    text = text.replace("ـ", "")
-    text = re.sub(r"\s+", " ", text)
-    return text.strip()
+def identifier_equipe(texte):
+    t = normaliser(texte)
 
-
-def scan_page(page_url):
-    response = requests.get(page_url, headers=HEADERS, timeout=40)
-    response.raise_for_status()
-
-    soup = BeautifulSoup(response.text, "html.parser")
-    documents = []
-
-    for link in soup.find_all("a", href=True):
-        url = urljoin(page_url, link["href"])
-        clean_url = url.lower().split("?")[0]
-
-        if clean_url.endswith(EXTENSIONS):
-            documents.append({
-                "name": link.get_text(" ", strip=True) or url.split("/")[-1],
-                "url": url,
-                "source_page": page_url
-            })
-
-    return documents
-
-
-def extract_pdf(content):
-    reader = PdfReader(BytesIO(content))
-    return "\n".join(page.extract_text() or "" for page in reader.pages)
-
-
-def extract_docx(content):
-    doc = Document(BytesIO(content))
-    paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
-
-    for table in doc.tables:
-        for row in table.rows:
-            paragraphs.append(" | ".join(cell.text for cell in row.cells))
-
-    return "\n".join(paragraphs)
-
-
-def get_team(row_text):
-    normalized = normalize(row_text)
-
-    for code, aliases in EQUIPES.items():
-        for alias in aliases:
-            alias_n = normalize(alias)
-
-            if alias_n in ("NST", "CFO", "CF ORAN", "NS TLELAT"):
-                pattern = r"(?<![A-Z0-9])" + re.escape(alias_n) + r"(?![A-Z0-9])"
-                if re.search(pattern, normalized):
-                    return code
-            elif alias_n in normalized:
-                return code
+    for equipe, alias in EQUIPES.items():
+        for nom in alias:
+            if normaliser(nom) in t:
+                return equipe
 
     return None
 
-
-def parse_date(value):
-    match = re.search(r"\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b", value)
-    if not match:
+def telecharger(url):
+    try:
+        r = SESSION.get(url, timeout=30)
+        r.raise_for_status()
+        return r.content
+    except Exception as e:
+        print("Erreur téléchargement:", url, e)
         return None
 
-    year, month, day = match.groups()
-    return f"{year}-{int(month):02d}-{int(day):02d}"
+def trouver_documents():
+    documents = {}
 
+    for page in PAGES:
+        contenu = telecharger(page)
+        if not contenu:
+            continue
 
-def parse_time(value):
-    value = normalize(value).replace(" ", "")
+        soup = BeautifulSoup(contenu, "html.parser")
 
-    # Exemples LFWO : 30سا14 = 14:30 ; 00سا09 = 09:00
-    match = re.search(r"(\d{1,2})سا(\d{1,2})", value)
-    if match:
-        minutes, hours = map(int, match.groups())
-        if hours < 24 and minutes < 60:
-            return f"{hours:02d}:{minutes:02d}"
+        for lien in soup.find_all("a", href=True):
+            url = requests.compat.urljoin(page, lien["href"])
+            chemin = url.lower().split("?")[0]
 
-    match = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", value)
-    if match:
-        return f"{int(match.group(1)):02d}:{match.group(2)}"
+            if chemin.endswith((".docx", ".pdf")):
+                documents[url] = {
+                    "document": os.path.basename(chemin),
+                    "url": url
+                }
+
+    return list(documents.values())
+
+def extraire_pdf(contenu):
+    try:
+        pdf = PdfReader(BytesIO(contenu))
+        return "\n".join(
+            page.extract_text() or ""
+            for page in pdf.pages
+        )
+    except Exception:
+        return ""
+
+def extraire_docx(contenu):
+    try:
+        doc = Document(BytesIO(contenu))
+        return doc
+    except Exception:
+        return None
+
+def analyser_date(texte):
+    texte = str(texte or "").strip()
+
+    formats = [
+        "%Y-%m-%d",
+        "%d/%m/%Y",
+        "%d-%m-%Y",
+        "%d.%m.%Y"
+    ]
+
+    for fmt in formats:
+        try:
+            return datetime.strptime(texte, fmt).date()
+        except ValueError:
+            pass
 
     return None
 
+def analyser_heure(texte):
+    texte = normaliser(texte)
 
-def extract_matches_from_docx(content, document):
-    doc = Document(BytesIO(content))
-    matches = []
+    if not texte or texte in ["/", "-", "—"]:
+        return None
+
+    # Exemple LFWO : 30سا14 = 14:30
+    m = re.search(r"(\d{1,2})\s*سا\s*(\d{1,2})", texte)
+
+    if m:
+        minute = int(m.group(1))
+        heure = int(m.group(2))
+
+        if 0 <= heure <= 23 and 0 <= minute <= 59:
+            return f"{heure:02d}:{minute:02d}"
+
+    m = re.search(r"(\d{1,2})\s*:\s*(\d{2})", texte)
+
+    if m:
+        heure = int(m.group(1))
+        minute = int(m.group(2))
+
+        if 0 <= heure <= 23 and 0 <= minute <= 59:
+            return f"{heure:02d}:{minute:02d}"
+
+    return None
+
+def statut_match(date_match, heure):
+    maintenant = datetime.now(ZoneInfo("Africa/Algiers"))
+
+    if not date_match:
+        return "à vérifier"
+
+    if not heure:
+        return "date à vérifier"
+
+    h, m = map(int, heure.split(":"))
+
+    match_datetime = datetime(
+        date_match.year,
+        date_match.month,
+        date_match.day,
+        h,
+        m,
+        tzinfo=ZoneInfo("Africa/Algiers")
+    )
+
+    return "à venir" if match_datetime > maintenant else "passé"
+
+def date_suspecte(date_match, date_bulletin):
+    if not date_match or not date_bulletin:
+        return True
+
+    ecart = abs((date_match - date_bulletin).days)
+
+    return ecart > 550
+
+def extraire_lignes_docx(doc, document):
+    resultats = []
+    avertissements = []
+
+    date_bulletin = None
+
+    m = re.search(
+        r"(20\d{2})[-/](\d{2})[-/](\d{2})",
+        document["url"]
+    )
+
+    if m:
+        try:
+            date_bulletin = date(
+                int(m.group(1)),
+                int(m.group(2)),
+                int(m.group(3))
+            )
+        except ValueError:
+            pass
 
     for table in doc.tables:
-        rows = []
+        lignes = []
 
         for row in table.rows:
-            cells = [cell.text.strip() for cell in row.cells]
-            rows.append(cells)
+            cellules = [
+                normaliser(cell.text)
+                for cell in row.cells
+            ]
+            lignes.append(cellules)
 
-        table_text = normalize(" ".join(" ".join(r) for r in rows))
-        youth_table = any(x in table_text for x in ["U15", "U17", "U20"])
+        if not lignes:
+            continue
 
-        for cells in rows:
-            if not cells:
-                continue
+        entete = " ".join(lignes[0])
 
-            joined = " | ".join(cells)
-            date = None
+        jeunesse = (
+            "u15" in entete
+            or "u17" in entete
+            or "u20" in entete
+        )
 
-            for cell in cells:
-                date = parse_date(cell)
-                if date:
-                    break
+        senior = (
+            "التوقيت" in entete
+            or "horaire" in entete
+            or "heure" in entete
+        )
 
-            if not date:
-                continue
+        if not jeunesse and not senior:
+            continue
 
-            # Tableau des jeunes : horaires U15/U17/U20,
-            # date, équipe visiteuse, équipe locale, stade.
-            if youth_table and len(cells) >= 9:
-                visitor_code = cells[4]
-                visitor_name = cells[5]
-                home_code = cells[6]
-                home_name = cells[7]
-                stadium = cells[8]
-
-                categories = {
-                    "U15": parse_time(cells[0]),
-                    "U17": parse_time(cells[1]),
-                    "U20": parse_time(cells[2])
-                }
-
-                for category, time in categories.items():
-                    if not time:
+        for cellules in lignes[1:]:
+            try:
+                if jeunesse:
+                    if len(cellules) < 9:
                         continue
 
-                    visitor = f"{visitor_code} {visitor_name}".strip()
-                    home = f"{home_code} {home_name}".strip()
+                    date_match = analyser_date(cellules[3])
 
-                    club = get_team(visitor)
-                    side = "visiteur"
+                    if not date_match:
+                        continue
 
-                    if not club:
-                        club = get_team(home)
-                        side = "local"
+                    visiteur = cellules[4] + " " + cellules[5]
+                    domicile = cellules[6] + " " + cellules[7]
+                    stade = cellules[8]
 
-                    if club:
-                        opponent = home if side == "visiteur" else visitor
+                    categories = [
+                        ("U15", cellules[0]),
+                        ("U17", cellules[1]),
+                        ("U20", cellules[2])
+                    ]
 
-                        matches.append({
-                            "club": club,
-                            "categorie": category,
-                            "date": date,
-                            "heure": time,
-                            "adversaire": opponent,
-                            "domicile_exterieur": side,
-                            "stade": stadium,
-                            "document": document["name"],
-                            "url": document["url"]
-                        })
+                else:
+                    if len(cellules) < 7:
+                        continue
 
-            # Tableau des seniors : heure, date,
-            # équipe visiteuse, équipe locale, stade.
-            elif not youth_table and len(cells) >= 7:
-                time = parse_time(cells[0])
+                    date_match = analyser_date(cellules[1])
 
-                if not time:
+                    if not date_match:
+                        continue
+
+                    visiteur = cellules[2] + " " + cellules[3]
+                    domicile = cellules[4] + " " + cellules[5]
+                    stade = cellules[6]
+
+                    categories = [
+                        ("Seniors", cellules[0])
+                    ]
+
+                equipe_visiteur = identifier_equipe(visiteur)
+                equipe_domicile = identifier_equipe(domicile)
+
+                if not equipe_visiteur and not equipe_domicile:
                     continue
 
-                visitor = f"{cells[2]} {cells[3]}".strip()
-                home = f"{cells[4]} {cells[5]}".strip()
+                suspecte = date_suspecte(
+                    date_match,
+                    date_bulletin
+                )
 
-                club = get_team(visitor)
-                side = "visiteur"
-
-                if not club:
-                    club = get_team(home)
-                    side = "local"
-
-                if club:
-                    opponent = home if side == "visiteur" else visitor
-
-                    matches.append({
-                        "club": club,
-                        "categorie": "Seniors",
-                        "date": date,
-                        "heure": time,
-                        "adversaire": opponent,
-                        "domicile_exterieur": side,
-                        "stade": cells[6],
-                        "document": document["name"],
-                        "url": document["url"]
+                if suspecte:
+                    avertissements.append({
+                        "document": document["document"],
+                        "date_lue": date_match.isoformat(),
+                        "raison": "Date éloignée de la date du bulletin"
                     })
 
-    return matches
+                for categorie, texte_heure in categories:
+                    heure = analyser_heure(texte_heure)
 
+                    if not heure:
+                        continue
+
+                    for club, cote in [
+                        (equipe_visiteur, "visiteur"),
+                        (equipe_domicile, "domicile")
+                    ]:
+                        if not club:
+                            continue
+
+                        adversaire = (
+                            domicile if cote == "visiteur"
+                            else visiteur
+                        )
+
+                        resultats.append({
+                            "club": club,
+                            "categorie": categorie,
+                            "date": date_match.isoformat(),
+                            "heure": heure,
+                            "adversaire": adversaire,
+                            "domicile_exterieur": cote,
+                            "stade": stade,
+                            "document": document["document"],
+                            "url": document["url"],
+                            "statut": (
+                                "à vérifier" if suspecte
+                                else statut_match(date_match, heure)
+                            )
+                        })
+
+            except Exception as e:
+                print("Erreur ligne:", e)
+
+    return resultats, avertissements
 
 def main():
-    all_documents = []
-    errors = []
+    documents = trouver_documents()
 
-    for page in PAGES:
-        try:
-            all_documents.extend(scan_page(page))
-        except Exception as error:
-            errors.append({"page": page, "error": str(error)})
+    resultats = []
+    avertissements = []
+    analyses = 0
+    erreurs = 0
+    non_supportes = 0
 
-    unique = {doc["url"]: doc for doc in all_documents}
-    documents = list(unique.values())
+    for document in documents:
+        nom = document["document"].lower()
+        contenu = telecharger(document["url"])
 
-    os.makedirs("data", exist_ok=True)
+        if not contenu:
+            erreurs += 1
+            continue
 
-    catalogue = {
-        "checked_at": datetime.now(timezone.utc).isoformat(),
-        "documents_count": len(documents),
-        "documents": documents,
-        "errors": errors
-    }
+        if nom.endswith(".docx"):
+            doc = extraire_docx(contenu)
 
-    with open("data/catalogue.json", "w", encoding="utf-8") as f:
-        json.dump(catalogue, f, ensure_ascii=False, indent=2)
+            if doc is None:
+                erreurs += 1
+                continue
 
-    all_matches = []
-    analysed = 0
-    unsupported = 0
-    extraction_errors = 0
-
-    for index, document in enumerate(documents, 1):
-        print(f"[{index}/{len(documents)}] {document['name']}")
-
-        url = document["url"].lower().split("?")[0]
-
-        try:
-            response = requests.get(
-                document["url"],
-                headers=HEADERS,
-                timeout=60
+            matches, alertes = extraire_lignes_docx(
+                doc,
+                document
             )
-            response.raise_for_status()
-            content = response.content
 
-            if url.endswith(".doc"):
-                unsupported += 1
-                print("Ancien format DOC : conversion à ajouter")
-                continue
+            resultats.extend(matches)
+            avertissements.extend(alertes)
+            analyses += 1
 
-            if url.endswith(".docx"):
-                text = extract_docx(content)
-                matches = extract_matches_from_docx(content, document)
+        elif nom.endswith(".pdf"):
+            extraire_pdf(contenu)
+            analyses += 1
 
-            elif url.endswith(".pdf"):
-                text = extract_pdf(content)
-                matches = []
+    maintenant = datetime.now(
+        ZoneInfo("Africa/Algiers")
+    ).isoformat()
 
-            else:
-                unsupported += 1
-                continue
-
-            analysed += 1
-            all_matches.extend(matches)
-
-            print(f"Matchs NST/CFO trouvés : {len(matches)}")
-
-        except Exception as error:
-            extraction_errors += 1
-            print("Erreur :", error)
-
-    # Élimination des doublons exacts
-    unique_matches = {}
-    for match in all_matches:
-        key = (
-            match["club"], match["categorie"], match["date"],
-            match["heure"], match["adversaire"], match["stade"]
-        )
-        unique_matches[key] = match
-
-    matches = list(unique_matches.values())
-    matches.sort(key=lambda x: (x["date"], x["heure"], x["club"]))
-
-    today = datetime.now().date().isoformat()
-
-    for match in matches:
-        match["statut"] = "à venir" if match["date"] >= today else "passé"
-
-    report = {
-        "checked_at": datetime.now(timezone.utc).isoformat(),
+    rapport = {
+        "checked_at": maintenant,
         "documents_recenses": len(documents),
-        "documents_analyses": analysed,
-        "documents_non_pris_en_charge": unsupported,
-        "erreurs_extraction": extraction_errors,
-        "nombre_matchs": len(matches),
-        "matchs": matches
+        "documents_analyses": analyses,
+        "erreurs_extraction": erreurs,
+        "resultats": resultats,
+        "avertissements": avertissements
     }
 
-    with open("data/rapport.json", "w", encoding="utf-8") as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
+    with open(
+        os.path.join(DOSSIER, "rapport.json"),
+        "w",
+        encoding="utf-8"
+    ) as f:
+        json.dump(
+            rapport,
+            f,
+            ensure_ascii=False,
+            indent=2
+        )
 
-    print("\n===== BILAN LFWO =====")
-    print("Documents recensés :", len(documents))
-    print("Documents analysés :", analysed)
-    print("Documents non pris en charge :", unsupported)
-    print("Erreurs extraction :", extraction_errors)
-    print("Matchs NST/CFO :", len(matches))
-    print("Rapport : data/rapport.json")
+    with open(
+        os.path.join(DOSSIER, "catalogue.json"),
+        "w",
+        encoding="utf-8"
+    ) as f:
+        json.dump(
+            documents,
+            f,
+            ensure_ascii=False,
+            indent=2
+        )
 
+    print("Surveillance terminée")
+    print("Documents:", len(documents))
+    print("Documents analysés:", analyses)
+    print("Matchs trouvés:", len(resultats))
+    print("Dates à vérifier:", len(avertissements))
 
 if __name__ == "__main__":
     main()
