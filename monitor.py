@@ -1,884 +1,441 @@
+#!/usr/bin/env python3
+"""LFWO Monitor - collecteur : surveille lfwo-dz.net, extrait les matchs de NST et CFO, détecte les rectificatifs.
+Usage :  python monitor.py            (vérification complète)
+         python monitor.py --file X.docx   (analyse d'un seul fichier, pour essai)"""
+import argparse, hashlib, io, json, os, re, sys, time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import unquote, urljoin
 
-import os
-import re
-import json
-import hashlib
 import requests
-import unicodedata
-
-from datetime import datetime, date
-from zoneinfo import ZoneInfo
-from urllib.parse import urljoin, unquote, urlparse
-from bs4 import BeautifulSoup
 from docx import Document
-from docx.table import Table
+from docx.oxml.ns import qn
+from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
-from docx.oxml.table import CT_Tbl
-from docx.oxml.text.paragraph import CT_P
-from io import BytesIO
+
+BASE = os.environ.get("LFWO_BASE", "https://www.lfwo-dz.net/")
+PAGES = [BASE, BASE + "archives.php"]
+DATA = Path(__file__).parent / "data"
+TZ = timezone(timedelta(hours=1))  # heure d'Algérie
+NP = "Non précisé"
+TRACKED = ("NST", "CFO")
+JOURNAL = []
 
 
-# =====================================================
-# CONFIGURATION
-# =====================================================
-
-BASE_URL = "https://www.lfwo-dz.net/"
-ARCHIVES_URL = urljoin(BASE_URL, "archives.php")
-
-DOSSIER = "data"
-os.makedirs(DOSSIER, exist_ok=True)
-
-FICHIER_HISTORIQUE = os.path.join(DOSSIER, "historique.json")
-FICHIER_MODIFICATIONS = os.path.join(DOSSIER, "modifications.json")
-FICHIER_RAPPORT = os.path.join(DOSSIER, "rapport.json")
-
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,*/*",
-    "Accept-Language": "fr-FR,fr;q=0.9,ar;q=0.8"
-}
-
-session = requests.Session()
-session.headers.update(HEADERS)
-
-ALIASES = {
-    "NST": [
-        "NST",
-        "NS TLELAT",
-        "نجاح واد تليلات",
-        "نجاح وادي تليلات",
-        "نجاح واد التليلات",
-        "نجاح وادي التليلات"
-    ],
-    "CFO": [
-        "CFO",
-        "CF ORAN",
-        "فجر وهران"
-    ]
-}
-
-CATEGORIES = {
-    "Seniors": [
-        "SENIORS",
-        "SENIOR",
-        "أكابر",
-        "الاكابر"
-    ],
-    "U15": [
-        "U15",
-        "U 15",
-        "أقل من 15",
-        "أقل من 15 سنة"
-    ],
-    "U17": [
-        "U17",
-        "U 17",
-        "أقل من 17",
-        "أقل من 17 سنة"
-    ],
-    "U20": [
-        "U20",
-        "U 20",
-        "أقل من 20",
-        "أقل من 20 سنة"
-    ]
-}
-
-MOTS_PROGRAMMATION = [
-    "PROGRAMMATION",
-    "PROGRAMME",
-    "PROGRAMMATION DES RENCONTRES",
-    "برمجة",
-    "البرمجة",
-    "مباريات الجولة"
-]
-
-MOTS_RESULTATS = [
-    "RESULTAT",
-    "RESULTATS",
-    "RESULTATS DES RENCONTRES",
-    "النتائج",
-    "نتائج المقابلات",
-    "نتائج المباريات"
-]
+def now():
+    return datetime.now(TZ)
 
 
-# =====================================================
-# NORMALISATION
-# =====================================================
-
-def normaliser(texte):
-    texte = str(texte or "").upper()
-    texte = unicodedata.normalize("NFKD", texte)
-
-    texte = "".join(
-        c for c in texte
-        if not unicodedata.combining(c)
-    )
-
-    texte = texte.replace("ـ", "")
-    texte = re.sub(r"[أإآٱ]", "ا", texte)
-    texte = re.sub(r"[ى]", "ي", texte)
-    texte = re.sub(r"[ؤ]", "و", texte)
-    texte = re.sub(r"[ئ]", "ي", texte)
-
-    return re.sub(r"\s+", " ", texte).strip()
+def log(msg):
+    line = f"{now():%Y-%m-%d %H:%M:%S} {msg}"
+    print(line, flush=True)
+    JOURNAL.append(line)
 
 
-def identifier_club(texte):
-    t = normaliser(texte)
-
-    for club, aliases in ALIASES.items():
-        for alias in aliases:
-            if normaliser(alias) in t:
-                return club
-
-    return None
+# ───────────────────────── Normalisation ─────────────────────────
+_DIG = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_INV = {ord(c): None for c in "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200b\ufeff\u0640\xa0"}
+_TASH = re.compile("[\u064b-\u065f\u0670]")
 
 
-def identifier_categorie(texte):
-    t = normaliser(texte)
-
-    for categorie, aliases in CATEGORIES.items():
-        for alias in aliases:
-            if normaliser(alias) in t:
-                return categorie
-
-    return None
+def clean(t):
+    return re.sub(r"\s+", " ", (t or "").translate(_DIG).translate(_INV)).strip()
 
 
-# =====================================================
-# DATES ET HEURES
-# =====================================================
-
-def date_publication(url):
-    nom = unquote(urlparse(url).path.split("/")[-1])
-
-    m = re.search(
-        r"(\d{2})-(\d{2})-(\d{4})-(\d{2})[:_](\d{2})[:_](\d{2})",
-        nom
-    )
-
-    if not m:
-        return None
-
-    try:
-        return datetime(
-            int(m.group(3)),
-            int(m.group(2)),
-            int(m.group(1)),
-            int(m.group(4)),
-            int(m.group(5)),
-            int(m.group(6))
-        )
-    except ValueError:
-        return None
+def norm_ar(t):
+    t = _TASH.sub("", clean(t))
+    for a, b in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ى", "ي"), ("ة", "ه")):
+        t = t.replace(a, b)
+    return re.sub(r"[.\s]+", " ", t).strip().lower()
 
 
-def date_valide(date_match, publication):
-    if not date_match or not publication:
-        return False
-
-    ecart = (date_match - publication.date()).days
-
-    return 0 <= ecart <= 120
-
-
-def extraire_date(texte):
-    texte = normaliser(texte)
-
-    mois = {
-        "JANVIER": 1,
-        "FEVRIER": 2,
-        "MARS": 3,
-        "AVRIL": 4,
-        "MAI": 5,
-        "JUIN": 6,
-        "JUILLET": 7,
-        "AOUT": 8,
-        "SEPTEMBRE": 9,
-        "OCTOBRE": 10,
-        "NOVEMBRE": 11,
-        "DECEMBRE": 12
-    }
-
-    m = re.search(
-        r"\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b",
-        texte
-    )
-
+def parse_date(t):
+    t = clean(t)
+    m = re.search(r"(?<!\d)(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})(?!\d)", t)
     if m:
-        try:
-            return date(
-                int(m.group(3)),
-                int(m.group(2)),
-                int(m.group(1))
-            )
-        except ValueError:
-            pass
-
-    for nom_mois, numero in mois.items():
-        m = re.search(
-            rf"\b(\d{{1,2}})\s+{nom_mois}\s+(20\d{{2}})\b",
-            texte
-        )
-
-        if m:
-            try:
-                return date(
-                    int(m.group(2)),
-                    numero,
-                    int(m.group(1))
-                )
-            except ValueError:
-                pass
-
-    return None
+        y, mo, d = map(int, m.groups())
+    else:
+        m = re.search(r"(?<!\d)(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})(?!\d)", t)
+        if not m:
+            return None
+        d, mo, y = map(int, m.groups())
+    return f"{y:04d}-{mo:02d}-{d:02d}" if 1 <= mo <= 12 and 1 <= d <= 31 and 2000 <= y <= 2100 else None
 
 
-def extraire_heure(texte):
-    texte = normaliser(texte)
+def _score(h, m):
+    if not (6 <= h <= 23 and 0 <= m < 60):
+        return 0
+    return 2 if m % 15 == 0 else 1
 
-    m = re.search(
-        r"\b([01]?\d|2[0-3])\s*[:H]\s*([0-5]\d)\b",
-        texte
-    )
 
+def parse_time(t):
+    """'30سا14' -> 14:30 ; '14h30' -> 14:30 ; sinon None."""
+    t = clean(t)
+    m = re.search(r"(?<!\d)(\d{1,2})\s*[hH:]\s*(\d{2})?(?!\d)", t)
+    if m:
+        h, mi = int(m.group(1)), int(m.group(2) or 0)
+        return f"{h:02d}:{mi:02d}" if _score(h, mi) else None
+    m = re.search(r"(?<!\d)(\d{1,2})\s*سا\s*(\d{1,2})?(?!\d)", t)
     if not m:
         return None
-
-    return f"{int(m.group(1)):02d}:{m.group(2)}"
-
-
-# =====================================================
-# RECUPERATION DES DOCUMENTS
-# =====================================================
-
-def est_document(url):
-    chemin = unquote(urlparse(url).path).lower()
-
-    return chemin.endswith((".docx", ".doc", ".pdf"))
+    a = int(m.group(1))
+    if m.group(2) is None:
+        return f"{a:02d}:00" if _score(a, 0) else None
+    b = int(m.group(2))
+    c1, c2 = (b, a), (a, b)  # (heures, minutes) : ordre observé "minutes سا heures", sinon l'inverse
+    s1, s2 = _score(*c1), _score(*c2)
+    if not (s1 or s2):
+        return None
+    h, mi = c1 if s1 >= s2 else c2
+    return f"{h:02d}:{mi:02d}"
 
 
-def extraire_liens():
-    liens = set()
-    erreurs = []
-
-    pages = [
-        BASE_URL,
-        ARCHIVES_URL
-    ]
-
-    for page in pages:
-        try:
-            print("Lecture de la page :", page)
-
-            response = session.get(
-                page,
-                timeout=45
-            )
-
-            response.raise_for_status()
-
-            print("Statut HTTP :", response.status_code)
-            print("Adresse finale :", response.url)
-
-            soup = BeautifulSoup(
-                response.content,
-                "html.parser"
-            )
-
-            # Liens HTML classiques
-            for a in soup.find_all("a", href=True):
-                href = a.get("href", "").strip()
-
-                if not href:
-                    continue
-
-                url = urljoin(response.url, href)
-
-                if est_document(url):
-                    liens.add(url)
-
-            # Liens présents dans le code HTML brut
-            motifs = re.findall(
-                r"""(?:href|src)\s*=\s*["']([^"']+)["']""",
-                response.text,
-                flags=re.IGNORECASE
-            )
-
-            for lien in motifs:
-                url = urljoin(response.url, lien)
-
-                if est_document(url):
-                    liens.add(url)
-
-            print(
-                "Documents trouvés sur cette page :",
-                len(liens)
-            )
-
-        except Exception as e:
-            erreurs.append({
-                "page": page,
-                "erreur": str(e)
-            })
-
-            print("ERREUR PAGE :", str(e))
-
-    liens = sorted(liens)
-
-    print("TOTAL DOCUMENTS :", len(liens))
-
-    return liens, erreurs
+# ───────────────────────── Clubs et stades ─────────────────────────
+def _key(t):
+    return re.sub(r"[\s.]+", "", norm_ar(t)).upper()
 
 
-def telecharger_document(url):
-    response = session.get(
-        url,
-        timeout=60
-    )
-
-    response.raise_for_status()
-
-    if not response.content:
-        raise ValueError("Document vide")
-
-    return response.content
-
-
-# =====================================================
-# LECTURE WORD
-# =====================================================
-
-def iterer_contenu_docx(document):
-    body = document.element.body
-
-    for element in body.iterchildren():
-
-        if isinstance(element, CT_P):
-            yield Paragraph(element, document)
-
-        elif isinstance(element, CT_Tbl):
-            yield Table(element, document)
+CLUBS = {  # correspondance EXACTE uniquement : NST et RMOT ne se confondent jamais
+    "NST": ["NST", "NS TLELAT", "نجاح واد تليلات", "ن. تليلات"],
+    "CFO": ["CFO", "CF ORAN", "فجر وهران"],
+    "RMOT": ["RMOT", "RM OUED TLELAT", "رائد واد تليلات", "رائد مستقبل تليلات"],
+}
+_CLUB_IDX = {_key(a): c for c, al in CLUBS.items() for a in al}
+STADES = {  # seulement les noms confirmés ; un stade inconnu reste en arabe
+    "طافراوي": "Tafraoui", "عين الترك": "Aïn El Turck", "كلوة": "Kloua", "السانية": "Es Senia",
+    "السانيا": "Es Senia", "سيد الشحمي": "Sidi Chami", "سيدي الشحمي": "Sidi Chami", "بن عقبة": "Hassi Ben Okba",
+    "محقن": "Mohgoun", "قديل": "Gdyel", "بونيف": "Hassi Bounif", "أرزيو": "Arzew",
+}
+_STADE_IDX = {norm_ar(k): v for k, v in STADES.items()}
 
 
-def texte_tableau(table):
-    lignes = []
-
-    for row in table.rows:
-        cellules = [
-            cellule.text.strip().replace("\n", " ")
-            for cellule in row.cells
-        ]
-
-        lignes.append(" | ".join(cellules))
-
-    return "\n".join(lignes)
-
-
-def est_section_programmation(texte):
-    t = normaliser(texte)
-
-    if any(normaliser(m) in t for m in MOTS_RESULTATS):
-        return False
-
-    return any(normaliser(m) in t for m in MOTS_PROGRAMMATION)
-
-
-def extraire_stade(texte):
-    lignes = [
-        ligne.strip()
-        for ligne in str(texte).splitlines()
-        if ligne.strip()
-    ]
-
-    for ligne in lignes:
-        t = normaliser(ligne)
-
-        if any(m in t for m in [
-            "STADE",
-            "TERRAIN",
-            "ملعب",
-            "الميدان"
-        ]):
-            return ligne[:120]
-
+def club_of(*texts):
+    for t in texts:
+        if _key(t) in _CLUB_IDX:
+            return _CLUB_IDX[_key(t)]
     return None
 
 
-# =====================================================
-# ANALYSE DES TABLEAUX
-# =====================================================
+# ───────────────────────── Lecture des bulletins DOCX ─────────────────────────
+RESULT_WORDS = ("نتائج", "ترتيب", "résultats", "resultats", "classement")
+SCHEDULE_WORDS = ("برمجة", "برمجه", "تعديل", "تصحيح", "تأجيل", "تاجيل", "programmation")
+CAT_RE = re.compile(r"U\s?(15|17|20)", re.I)
 
-def analyser_tableau(table, url, date_match, stade, contexte):
-    lignes = []
 
-    for row in table.rows:
-        cellules = [
-            cellule.text.strip().replace("\n", " ")
-            for cellule in row.cells
-        ]
+def _rows(table):
+    return [[clean(_Cell(tc, table).text) for tc in row._tr.tc_lst] for row in table.rows]
 
-        lignes.append(cellules)
 
-    texte_table = "\n".join(
-        " | ".join(ligne)
-        for ligne in lignes
-    )
+def _heading_cat(h):
+    if "أكابر" in h or "seniors" in h.lower():
+        return "Seniors"
+    m = CAT_RE.search(h)
+    return f"U{m.group(1)}" if m else NP
 
-    texte_complet = contexte + "\n" + texte_table
 
-    categorie = identifier_categorie(texte_complet)
-
-    if not categorie:
-        return []
-
-    publication = date_publication(url)
-
-    resultats = []
-
-    for ligne in lignes:
-        texte_ligne = " | ".join(ligne)
-
-        club = identifier_club(texte_ligne)
-
-        if not club:
-            continue
-
-        heure = extraire_heure(texte_ligne)
-
-        if not heure:
-            continue
-
-        adversaire = None
-
-        for cellule in ligne:
-            nom = cellule.strip()
-
-            if not nom:
-                continue
-
-            if identifier_club(nom):
-                continue
-
-            if extraire_heure(nom):
-                continue
-
-            if extraire_date(nom):
-                continue
-
-            nom_norm = normaliser(nom)
-
-            if nom_norm in [
-                "DOMICILE",
-                "EXTERIEUR",
-                "VISITEUR",
-                "RECEVANT",
-                "EQUIPE",
-                "ADVERSAIRE"
-            ]:
-                continue
-
-            if len(nom) < 3:
-                continue
-
-            adversaire = nom
+def _table_matches(table, heading, out, warns):
+    rows = _rows(table)
+    cat_cols, hdr_len = {}, 0
+    for cells in rows:
+        found = {f"U{m.group(1)}": i for i, c in enumerate(cells) if (m := re.fullmatch(CAT_RE, c))}
+        if len(found) >= 2:
+            cat_cols, hdr_len = found, len(cells)
             break
-
-        if not adversaire:
+    default_cat = _heading_cat(heading)
+    is_sched = any(w in heading for w in SCHEDULE_WORDS)
+    for cells in rows:
+        date = next((d for c in cells if (d := parse_date(c))), None)
+        if date is None or len(cells) < 7:
             continue
-
-        texte_norm = normaliser(texte_ligne)
-
-        domicile = None
-
-        if any(x in texte_norm for x in [
-            "DOMICILE",
-            "RECEVANT",
-            "CHEZ"
-        ]):
-            domicile = True
-
-        elif any(x in texte_norm for x in [
-            "EXTERIEUR",
-            "VISITEUR",
-            "DEPLACEMENT"
-        ]):
-            domicile = False
-
-        resultats.append({
-            "club": club,
-            "categorie": categorie,
-            "date": date_match.isoformat(),
-            "heure": heure,
-            "adversaire": adversaire,
-            "domicile": domicile,
-            "stade": stade,
-            "document": unquote(
-                urlparse(url).path.split("/")[-1]
-            ),
-            "url": url,
-            "publication": (
-                publication.isoformat()
-                if publication else None
-            )
-        })
-
-    return resultats
-
-
-def extraire_tableaux_docx(contenu, url):
-    document = Document(BytesIO(contenu))
-
-    publication = date_publication(url)
-
-    resultats = []
-
-    contexte = []
-    derniere_date = None
-    dernier_stade = None
-    mode_programmation = False
-
-    for element in iterer_contenu_docx(document):
-
-        if isinstance(element, Paragraph):
-            texte = element.text.strip()
-
-            if not texte:
+        vf, va, lf, la, st_ar = cells[-5:]
+        vis, loc = club_of(vf, va), club_of(lf, la)
+        if cat_cols:
+            if len(cells) != hdr_len:
+                warns.append(f"Ligne ignorée (colonnes inattendues) : {' | '.join(cells)[:100]}")
                 continue
-
-            contexte.append(texte)
-            contexte = contexte[-10:]
-
-            nouvelle_date = extraire_date(texte)
-
-            if nouvelle_date:
-                derniere_date = nouvelle_date
-
-            stade = extraire_stade(texte)
-
-            if stade:
-                dernier_stade = stade
-
-            texte_norm = normaliser(texte)
-
-            if any(
-                normaliser(m) in texte_norm
-                for m in MOTS_RESULTATS
-            ):
-                mode_programmation = False
-
-            elif est_section_programmation(texte):
-                mode_programmation = True
-
-        elif isinstance(element, Table):
-
-            contexte_tableau = "\n".join(contexte)
-            texte_table = texte_tableau(element)
-
-            contexte_complet = (
-                contexte_tableau + "\n" + texte_table
-            )
-
-            programmation = (
-                mode_programmation
-                or est_section_programmation(contexte_tableau)
-            )
-
-            if programmation:
-                date_tableau = extraire_date(contexte_complet)
-
-                if not date_tableau:
-                    date_tableau = derniere_date
-
-                if date_tableau and date_valide(
-                    date_tableau,
-                    publication
-                ):
-                    stade = extraire_stade(contexte_complet)
-
-                    if not stade:
-                        stade = dernier_stade
-
-                    resultats.extend(
-                        analyser_tableau(
-                            element,
-                            url,
-                            date_tableau,
-                            stade,
-                            contexte_tableau
-                        )
-                    )
-
-            # Réinitialiser le contexte après chaque tableau
-            contexte = []
-
-    return resultats
-
-
-# =====================================================
-# HISTORIQUE ET MODIFICATIONS
-# =====================================================
-
-def charger_json(chemin, valeur_defaut):
-    if not os.path.exists(chemin):
-        return valeur_defaut
-
-    try:
-        with open(chemin, "r", encoding="utf-8") as f:
-            return json.load(f)
-
-    except Exception:
-        return valeur_defaut
-
-
-def sauvegarder_json(chemin, contenu):
-    with open(chemin, "w", encoding="utf-8") as f:
-        json.dump(
-            contenu,
-            f,
-            ensure_ascii=False,
-            indent=2
-        )
-
-
-def cle_match(match):
-    base = "|".join([
-        match.get("club", ""),
-        match.get("categorie", ""),
-        match.get("adversaire", "")
-    ])
-
-    return hashlib.sha256(
-        normaliser(base).encode("utf-8")
-    ).hexdigest()
-
-
-def comparer_avec_historique(matchs):
-    ancien = charger_json(
-        FICHIER_HISTORIQUE,
-        {}
-    )
-
-    nouveau = {}
-    modifications = []
-
-    for match in matchs:
-        cle = cle_match(match)
-
-        precedent = ancien.get(cle)
-
-        nouveau[cle] = match
-
-        if not precedent:
-            modifications.append({
-                "type": "nouveau_match",
-                "match": match
-            })
-
+            times = {cat: cells[i] for cat, i in cat_cols.items()}
+        else:
+            raw = next((c for c in cells[:-5] if parse_date(c) is None and parse_time(c)), "")
+            times = {default_cat: raw or NP}
+        if not (is_sched or any(parse_time(t) for t in times.values())):
             continue
-
-        changements = {}
-
-        for champ in [
-            "date",
-            "heure",
-            "stade",
-            "domicile"
-        ]:
-            if precedent.get(champ) != match.get(champ):
-                changements[champ] = {
-                    "ancien": precedent.get(champ),
-                    "nouveau": match.get(champ)
-                }
-
-        if changements:
-            modifications.append({
-                "type": "match_modifie",
-                "match": match,
-                "changements": changements
-            })
-
-    sauvegarder_json(
-        FICHIER_HISTORIQUE,
-        nouveau
-    )
-
-    sauvegarder_json(
-        FICHIER_MODIFICATIONS,
-        modifications
-    )
-
-    return modifications
+        for club in {vis, loc} & set(TRACKED):
+            home = club == loc
+            af, aa = (vf, va) if home else (lf, la)
+            for cat, raw in times.items():
+                if raw.strip() in ("", "/", "-"):
+                    continue
+                heure = parse_time(raw)
+                if heure is None and raw != NP:
+                    warns.append(f"Heure illisible « {raw} » ({club} {cat} {date})")
+                out.append({"club": club, "categorie": cat, "date": date, "heure": heure or NP,
+                            "adversaire": af or NP, "adversaire_ar": aa or NP, "domicile": home,
+                            "stade": _STADE_IDX.get(norm_ar(st_ar)) or st_ar or NP, "stade_ar": st_ar or NP})
 
 
-# =====================================================
-# PROGRAMME PRINCIPAL
-# =====================================================
+def parse_docx(source):
+    """source : chemin ou fichier. Retourne (matchs, avertissements)."""
+    doc = Document(source)
+    out, warns, heading = [], [], ""
+    for child in doc.element.body.iterchildren():
+        if child.tag == qn("w:p"):
+            t = clean(Paragraph(child, doc).text)
+            if t:
+                heading = t
+        elif child.tag == qn("w:tbl") and not any(w in heading.lower() for w in RESULT_WORDS):
+            _table_matches(Table(child, doc), heading, out, warns)
+    seen, uniq = set(), []
+    for m in out:
+        k = (m["club"], m["categorie"], m["date"], m["heure"], m["adversaire"])
+        if k not in seen:
+            seen.add(k)
+            uniq.append(m)
+    return uniq, warns
 
-def main():
-    debut = datetime.now(
-        ZoneInfo("Africa/Algiers")
-    )
 
-    print("================================")
-    print("SURVEILLANCE LFWO - VERSION 3.1")
-    print("================================")
+# ───────────────────────── Rectificatifs : rejeu de l'historique ─────────────────────────
+def _days(a, b):
+    return abs((datetime.fromisoformat(a) - datetime.fromisoformat(b)).days)
 
-    liens, erreurs_pages = extraire_liens()
 
-    documents_analyses = 0
-    erreurs = list(erreurs_pages)
-    tous_matchs = []
+def _snap(m):
+    return {"date": m["date"], "heure": m["heure"], "stade": m["stade"], "lieu": "Domicile" if m["domicile"] else "Extérieur"}
 
-    # Si aucun lien n'est trouvé, ne pas effacer
-    # l'historique existant.
-    if not liens:
-        rapport = {
-            "version": "3.1",
-            "checked_at": debut.isoformat(),
-            "documents_recenses": 0,
-            "documents_analyses": 0,
-            "erreurs_extraction": len(erreurs),
-            "matchs_extraits": 0,
-            "matchs_a_venir": 0,
-            "nombre_modifications": 0,
-            "resultats": [],
-            "modifications": [],
-            "erreurs": erreurs,
-            "alerte": "Aucun document trouvé sur les pages consultées."
-        }
 
-        sauvegarder_json(
-            FICHIER_RAPPORT,
-            rapport
-        )
+def replay(docs):
+    """Rejoue tous les bulletins du plus ancien au plus récent. Résultat identique à chaque exécution (pas de doublons)."""
+    state, events = [], []
+    for d in sorted(docs.values(), key=lambda x: x.get("published_at") or ""):
+        pub = (d.get("published_at") or "")[:10]
+        for m in d.get("matches", []):
+            same = [s for s in state if (s["club"], s["categorie"], s["adversaire"]) == (m["club"], m["categorie"], m["adversaire"])]
+            cur = next((s for s in same if s["date"] == m["date"]), None)
+            if cur is None:  # même rencontre déplacée ? (pas encore jouée et date proche), sinon nouvelle rencontre (match retour)
+                near = [s for s in same if s["date"] >= pub and _days(s["date"], m["date"]) <= 21]
+                cur = min(near, key=lambda s: _days(s["date"], m["date"])) if near else None
+            info = {"document": d["id"], "label": d.get("label", ""), "date_publication": d.get("published_at")}
+            if cur is None:
+                state.append({**m, "id": f'{m["club"]}|{m["categorie"]}|{m["adversaire"]}|{m["date"]}',
+                              "versions": [{**_snap(m), **info}]})
+                events.append({"type": "NOUVEAU", **{k: m[k] for k in ("club", "categorie", "adversaire")}, "apres": _snap(m), **info})
+                continue
+            if d["id"] in [v["document"] for v in cur["versions"]]:
+                continue
+            avant, apres = _snap(cur), _snap(m)
+            diff = [k for k in avant if avant[k] != apres[k]]
+            if diff:
+                events.append({"type": "MODIFIÉ", **{k: m[k] for k in ("club", "categorie", "adversaire")},
+                               "changements": diff, "avant": avant, "apres": apres, **info})
+                cur.update({k: m[k] for k in ("date", "heure", "stade", "stade_ar", "domicile")})
+            cur["versions"].append({**apres, **info})
+    for e in events:
+        e["id"] = hashlib.sha1(json.dumps([e["type"], e["club"], e["categorie"], e["adversaire"], e["document"], e["apres"]], sort_keys=True).encode()).hexdigest()[:12]
+    return state, events
 
-        print(json.dumps(
-            rapport,
-            ensure_ascii=False,
-            indent=2
-        ))
 
-        return
-
-    # Analyser les documents Word DOCX
-    for url in liens:
-
-        chemin = unquote(
-            urlparse(url).path
-        ).lower()
-
-        if not chemin.endswith(".docx"):
-            continue
-
+# ───────────────────────── Collecte sur le site ─────────────────────────
+def fetch(session, url, **kw):
+    last = None
+    for i in range(3):
         try:
-            print("Téléchargement :", url)
-
-            contenu = telecharger_document(url)
-
-            matchs = extraire_tableaux_docx(
-                contenu,
-                url
-            )
-
-            tous_matchs.extend(matchs)
-
-            documents_analyses += 1
-
-            print(
-                "Matchs extraits de ce document :",
-                len(matchs)
-            )
-
+            r = session.get(url, timeout=40, **kw)
+            r.raise_for_status()
+            return r
         except Exception as e:
-            erreurs.append({
-                "url": url,
-                "erreur": str(e)
-            })
+            last = e
+            time.sleep(2 * (i + 1))
+    raise last
 
-            print("ERREUR DOCUMENT :", str(e))
 
-    # Déduplication : conserver la version publiée
-    # le plus récemment.
-    uniques = {}
-
-    for match in tous_matchs:
-        cle = cle_match(match)
-
-        precedent = uniques.get(cle)
-
-        if not precedent:
-            uniques[cle] = match
+def extract_links(html, page_url):
+    links = {}
+    for href, label in re.findall(r'<a\b[^>]*?href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', html, re.I | re.S):
+        if not re.search(r"(?:^|/)downloads/(?:archives-)?bulletins/.+\.(?:docx?|pdf)$", href, re.I):
             continue
+        url = urljoin(page_url, href.strip())
+        label = clean(re.sub(r"<[^>]+>", " ", label))
+        if url not in links or links[url].lower() == "télécharger":
+            links[url] = label
+    return links
 
-        date_nouvelle = match.get("publication") or ""
-        date_precedente = precedent.get("publication") or ""
 
-        if date_nouvelle >= date_precedente:
-            uniques[cle] = match
+def doc_meta(url):
+    name = unquote(url.rsplit("/", 1)[-1])
+    m = re.search(r"(\d{2})-(\d{2})-(\d{4})[-_ ](\d{2})[:_](\d{2})[:_](\d{2})", name)
+    return name, (f"{m[3]}-{m[2]}-{m[1]}T{m[4]}:{m[5]}:{m[6]}" if m else None)
 
-    tous_matchs = list(uniques.values())
 
-    aujourd_hui = debut.date()
+def load(name, default):
+    p = DATA / name
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else default
+    except Exception as e:
+        log(f"ATTENTION : {name} illisible ({e}) - sauvegarde .bak créée, données NON écrasées")
+        p.rename(p.with_suffix(".bak"))
+        return default
 
-    matchs_a_venir = []
 
-    for match in tous_matchs:
+def save(name, obj):
+    DATA.mkdir(exist_ok=True)
+    tmp = DATA / (name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(DATA / name)
+
+
+def collect(docs, run):
+    s = requests.Session()
+    s.headers["User-Agent"] = "Mozilla/5.0 (compatible; LFWO-Monitor)"
+    found, ok_pages = {}, 0
+    for page in PAGES:
         try:
-            date_match = date.fromisoformat(
-                match["date"]
-            )
-
-            if (
-                date_match >= aujourd_hui
-                and match.get("club") in ["NST", "CFO"]
-            ):
-                matchs_a_venir.append(match)
-
-        except Exception:
+            html = fetch(s, page).content.decode("utf-8", errors="replace")
+            ok_pages += 1
+            for u, lab in extract_links(html, page).items():
+                found.setdefault(u, lab)
+            log(f"Page lue : {page}")
+        except Exception as e:
+            run["errors"].append(f"Page inaccessible {page} : {e}")
+            log(f"ERREUR page {page} : {e}")
+    run["site"] = "OK" if ok_pages == len(PAGES) else ("PARTIEL" if ok_pages else "INACCESSIBLE")
+    run["found"] = len(found)
+    if ok_pages == 0:
+        run["alerts"].append("Site inaccessible : données conservées.")
+        return
+    if not found:
+        run["alerts"].append("Aucun document trouvé sur le site (page peut-être modifiée). Historique conservé.")
+        return
+    for url, label in found.items():
+        did, pub = doc_meta(url)
+        d = docs.setdefault(did, {"id": did, "url": url, "first_seen": now().isoformat(timespec="seconds"), "status": "nouveau"})
+        d.update({"url": url, "label": label or d.get("label", ""), "published_at": pub})
+        if not did.lower().endswith(".docx"):
+            if d["status"] == "nouveau":
+                d.update(status="ignoré", reason="ancien format (.doc/.pdf) non pris en charge pour l'instant")
+                run["ignored"] += 1
             continue
+        sig = None
+        if d["status"] == "analysé":
+            try:
+                h = s.head(url, timeout=20, allow_redirects=True).headers
+                sig = "|".join(h.get(k, "") for k in ("ETag", "Last-Modified", "Content-Length"))
+            except Exception:
+                sig = None
+            if not sig or not sig.strip("|") or sig == d.get("signature"):
+                continue  # inchangé, ou pas d'information de version : on ne retélécharge pas
+        try:
+            r = fetch(s, url)
+            run["downloaded"] += 1
+            data = r.content
+            if data[:2] != b"PK":
+                raise ValueError("le fichier n'est pas un .docx valide")
+            digest = hashlib.sha256(data).hexdigest()
+            if d.get("sha256") == digest and d["status"] == "analysé":
+                d["signature"] = sig or d.get("signature")
+                continue
+            matches, warns = parse_docx(io.BytesIO(data))
+            h = r.headers
+            d.update(status="analysé", sha256=digest, matches=matches, warnings=warns, error=None,
+                     signature=sig or "|".join(h.get(k, "") for k in ("ETag", "Last-Modified", "Content-Length")),
+                     analyzed_at=now().isoformat(timespec="seconds"))
+            run["analyzed"] += 1
+            log(f"Analysé : {d['label'] or did} -> {len(matches)} match(s) NST/CFO")
+        except Exception as e:
+            d.update(status="erreur", error=str(e))
+            run["errors"].append(f"{did} : {e}")
+            log(f"ERREUR document {did} : {e}")
 
-    matchs_a_venir.sort(
-        key=lambda m: (
-            m.get("date", ""),
-            m.get("heure", ""),
-            m.get("club", "")
-        )
-    )
 
-    modifications = comparer_avec_historique(
-        matchs_a_venir
-    )
+# ───────────────────────── Tests de référence ─────────────────────────
+PV16 = "16-12-2026-08:38:47.docx"
+PV15 = "15-12-2026-12:43:59.docx"
+EXP16 = {("NST", "Seniors", "JSMOH", "2026-12-17", "14:30", True, "Tafraoui"),
+         ("NST", "U15", "CRBAET", "2026-12-19", "12:30", False, "Aïn El Turck"),
+         ("NST", "U17", "CRBAET", "2026-12-19", "11:00", False, "Aïn El Turck"),
+         ("NST", "U20", "CRBAET", "2026-12-19", "09:00", False, "Aïn El Turck"),
+         ("CFO", "U15", "FCCB", "2026-12-18", "11:00", True, "Kloua"),
+         ("CFO", "U17", "FCCB", "2026-12-18", "09:00", True, "Kloua")}
+EXP15 = {("NST", c, "RMOT", "2026-12-25", h, True, "Tafraoui") for c, h in (("U15", "12:30"), ("U17", "11:00"), ("U20", "09:00"))}
 
-    rapport = {
-        "version": "3.1",
-        "checked_at": debut.isoformat(),
-        "documents_recenses": len(liens),
-        "documents_analyses": documents_analyses,
-        "erreurs_extraction": len(erreurs),
-        "matchs_extraits": len(tous_matchs),
-        "matchs_a_venir": len(matchs_a_venir),
-        "nombre_modifications": len(modifications),
-        "resultats": matchs_a_venir,
-        "modifications": modifications,
-        "erreurs": erreurs
-    }
 
-    sauvegarder_json(
-        FICHIER_RAPPORT,
-        rapport
-    )
+def _tuple(m):
+    return (m["club"], m["categorie"], m["adversaire"], m["date"], m["heure"], m["domicile"], m["stade"])
 
-    print(json.dumps(
-        rapport,
-        ensure_ascii=False,
-        indent=2
-    ))
+
+def run_tests(docs):
+    res = []
+    unit = [("heure 30سا14 = 14:30", parse_time("30سا14") == "14:30"), ("heure 00سا09 = 09:00", parse_time("00سا09") == "09:00"),
+            ("heure 14h30", parse_time("14h30") == "14:30"), ("date 2026-12-17", parse_date("2026-12-17") == "2026-12-17"),
+            ("NST ≠ RMOT", club_of("NST") == "NST" and club_of("RMOT") == "RMOT" and club_of("رائد واد تليلات") == "RMOT"),
+            ("pas de correspondance partielle", club_of("تليلات") is None)]
+    res += [{"test": n, "resultat": "réussi" if ok else "ÉCHEC"} for n, ok in unit]
+    for name, key, exp, strict in (("PV 16 (16/12/2026)", PV16, EXP16, True),
+                                   ("PV programmation suite (15/12/2026)", PV15, EXP15, False)):
+        d = docs.get(key)
+        if not d or d.get("status") != "analysé":
+            res.append({"test": name, "resultat": "non exécuté (document non analysé)"})
+            continue
+        got = {_tuple(m) for m in d["matches"]}
+        ok = got == exp if strict else exp <= got
+        res.append({"test": name, "resultat": "réussi" if ok else "ÉCHEC",
+                    **({} if ok else {"manquants": sorted(map(str, exp - got)), "en_trop": sorted(map(str, got - exp)) if strict else []})})
+        if not any(m["club"] == "RMOT" for m in d["matches"]):
+            res.append({"test": f"{name} : RMOT jamais pris pour NST", "resultat": "réussi"})
+        else:
+            res.append({"test": f"{name} : RMOT jamais pris pour NST", "resultat": "ÉCHEC"})
+    d = docs.get(PV16)
+    if d and d.get("status") == "analysé":
+        res.append({"test": "CFO : aucun match U20 dans le PV 16", "resultat": "ÉCHEC" if any(m["club"] == "CFO" and m["categorie"] == "U20" for m in d["matches"]) else "réussi"})
+    # détection d'un rectificatif (jeu d'essai)
+    base = {"club": "NST", "categorie": "U15", "adversaire": "CRBAET", "adversaire_ar": "x", "domicile": False,
+            "date": "2026-12-19", "heure": "12:30", "stade": "Aïn El Turck", "stade_ar": "x"}
+    fake = {"a": {"id": "a", "published_at": "2026-12-16T08:00:00", "matches": [base]},
+            "b": {"id": "b", "published_at": "2026-12-17T08:00:00", "matches": [{**base, "date": "2026-12-20", "heure": "14:00", "stade": "Tafraoui", "domicile": True}]},
+            "c": {"id": "c", "published_at": "2027-04-01T08:00:00", "matches": [{**base, "date": "2027-04-10"}]}}
+    st, ev = replay(fake)
+    ok = len(st) == 2 and [e["type"] for e in ev] == ["NOUVEAU", "MODIFIÉ", "NOUVEAU"] and set(ev[1]["changements"]) == {"date", "heure", "stade", "lieu"}
+    res.append({"test": "rectificatif détecté + match retour distinct (jeu d'essai)", "resultat": "réussi" if ok else "ÉCHEC"})
+    return res
+
+
+# ───────────────────────── Programme principal ─────────────────────────
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--file", help="analyser un seul fichier .docx et afficher les matchs")
+    a = ap.parse_args()
+    if a.file:
+        ms, w = parse_docx(a.file)
+        for m in sorted(ms, key=lambda m: (m["club"], m["categorie"])):
+            print(m["club"], m["categorie"], m["date"], m["heure"], m["adversaire"], "Dom" if m["domicile"] else "Ext", m["stade"])
+        print(len(ms), "match(s)", w or "")
+        return
+    docs = load("documents.json", {})
+    status = load("status.json", {})
+    run = {"site": "?", "found": 0, "downloaded": 0, "analyzed": 0, "ignored": 0, "errors": [], "alerts": []}
+    before = len(docs)
+    try:
+        collect(docs, run)
+    except Exception as e:  # filet de sécurité : on n'efface jamais l'existant
+        run["errors"].append(f"Erreur inattendue : {e}")
+        log(f"ERREUR inattendue : {e}")
+    save("documents.json", docs)
+    state, events = replay(docs)
+    today = now().strftime("%Y-%m-%d")
+    for m in state:
+        m["statut"] = "À venir" if m["date"] >= today else "Passé"
+    state.sort(key=lambda m: (m["date"], m["heure"]))
+    save("matches.json", state)
+    save("history.json", events)
+    stats = {"documents_recenses": len(docs), "documents_telecharges_ce_passage": run["downloaded"],
+             "documents_analyses_ce_passage": run["analyzed"], "documents_ignores": sum(d["status"] == "ignoré" for d in docs.values()),
+             "documents_en_erreur": sum(d["status"] == "erreur" for d in docs.values()),
+             "matchs_extraits": len(state), "matchs_a_venir": sum(m["statut"] == "À venir" for m in state),
+             "modifications_detectees": sum(e["type"] == "MODIFIÉ" for e in events), "nouveaux_documents": len(docs) - before}
+    save("status.json", {"derniere_verification": now().isoformat(timespec="seconds"), "site": run["site"], "statistiques": stats,
+                         "alertes": run["alerts"], "erreurs": run["errors"], "tests": run_tests(docs),
+                         "journal": (status.get("journal", []) + JOURNAL)[-300:]})
+    log(f"Terminé : {stats}")
+    if run["site"] == "INACCESSIBLE":
+        sys.exit(0)  # pas d'échec du workflow : on garde simplement les données
 
 
 if __name__ == "__main__":
