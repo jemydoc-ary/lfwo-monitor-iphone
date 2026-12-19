@@ -13,6 +13,7 @@ from io import BytesIO
 from pypdf import PdfReader
 
 BASE = "https://www.lfwo-dz.net"
+
 PAGES = [
     BASE,
     BASE + "/archives.php",
@@ -37,6 +38,7 @@ SESSION.headers.update({
     "User-Agent": "Mozilla/5.0"
 })
 
+
 def normaliser(texte):
     texte = str(texte or "").lower()
     texte = unicodedata.normalize("NFKD", texte)
@@ -46,6 +48,7 @@ def normaliser(texte):
     )
     texte = texte.replace("ـ", "")
     return re.sub(r"\s+", " ", texte).strip()
+
 
 def identifier_equipe(texte):
     t = normaliser(texte)
@@ -57,6 +60,7 @@ def identifier_equipe(texte):
 
     return None
 
+
 def telecharger(url):
     try:
         r = SESSION.get(url, timeout=30)
@@ -66,18 +70,24 @@ def telecharger(url):
         print("Erreur téléchargement:", url, e)
         return None
 
+
 def trouver_documents():
     documents = {}
 
     for page in PAGES:
         contenu = telecharger(page)
+
         if not contenu:
             continue
 
         soup = BeautifulSoup(contenu, "html.parser")
 
         for lien in soup.find_all("a", href=True):
-            url = requests.compat.urljoin(page, lien["href"])
+            url = requests.compat.urljoin(
+                page,
+                lien["href"]
+            )
+
             chemin = url.lower().split("?")[0]
 
             if chemin.endswith((".docx", ".pdf")):
@@ -88,22 +98,26 @@ def trouver_documents():
 
     return list(documents.values())
 
+
 def extraire_pdf(contenu):
     try:
         pdf = PdfReader(BytesIO(contenu))
+
         return "\n".join(
             page.extract_text() or ""
             for page in pdf.pages
         )
+
     except Exception:
         return ""
 
+
 def extraire_docx(contenu):
     try:
-        doc = Document(BytesIO(contenu))
-        return doc
+        return Document(BytesIO(contenu))
     except Exception:
         return None
+
 
 def analyser_date(texte):
     texte = str(texte or "").strip()
@@ -117,11 +131,15 @@ def analyser_date(texte):
 
     for fmt in formats:
         try:
-            return datetime.strptime(texte, fmt).date()
+            return datetime.strptime(
+                texte,
+                fmt
+            ).date()
         except ValueError:
             pass
 
     return None
+
 
 def analyser_heure(texte):
     texte = normaliser(texte)
@@ -129,8 +147,11 @@ def analyser_heure(texte):
     if not texte or texte in ["/", "-", "—"]:
         return None
 
-    # Exemple LFWO : 30سا14 = 14:30
-    m = re.search(r"(\d{1,2})\s*سا\s*(\d{1,2})", texte)
+    # Format LFWO : 30سا14 = 14:30
+    m = re.search(
+        r"(\d{1,2})\s*سا\s*(\d{1,2})",
+        texte
+    )
 
     if m:
         minute = int(m.group(1))
@@ -139,7 +160,11 @@ def analyser_heure(texte):
         if 0 <= heure <= 23 and 0 <= minute <= 59:
             return f"{heure:02d}:{minute:02d}"
 
-    m = re.search(r"(\d{1,2})\s*:\s*(\d{2})", texte)
+    # Format classique : 14:30
+    m = re.search(
+        r"(\d{1,2})\s*:\s*(\d{2})",
+        texte
+    )
 
     if m:
         heure = int(m.group(1))
@@ -150,8 +175,11 @@ def analyser_heure(texte):
 
     return None
 
+
 def statut_match(date_match, heure):
-    maintenant = datetime.now(ZoneInfo("Africa/Algiers"))
+    maintenant = datetime.now(
+        ZoneInfo("Africa/Algiers")
+    )
 
     if not date_match:
         return "à vérifier"
@@ -170,38 +198,57 @@ def statut_match(date_match, heure):
         tzinfo=ZoneInfo("Africa/Algiers")
     )
 
-    return "à venir" if match_datetime > maintenant else "passé"
+    if match_datetime > maintenant:
+        return "à venir"
+
+    return "passé"
+
+
+def date_publication(document):
+    """
+    Extrait la date du nom du fichier.
+    Exemple : 16-12-2026-08:38:47.docx
+    """
+
+    nom = document["document"]
+
+    m = re.search(
+        r"(\d{2})-(\d{2})-(20\d{2})",
+        nom
+    )
+
+    if not m:
+        return None
+
+    try:
+        return date(
+            int(m.group(3)),
+            int(m.group(2)),
+            int(m.group(1))
+        )
+    except ValueError:
+        return None
+
 
 def date_suspecte(date_match, date_bulletin):
     if not date_match or not date_bulletin:
         return True
 
-    ecart = abs((date_match - date_bulletin).days)
+    ecart = abs(
+        (date_match - date_bulletin).days
+    )
 
     return ecart > 550
+
 
 def extraire_lignes_docx(doc, document):
     resultats = []
     avertissements = []
 
-    date_bulletin = None
-
-    m = re.search(
-        r"(20\d{2})[-/](\d{2})[-/](\d{2})",
-        document["url"]
-    )
-
-    if m:
-        try:
-            date_bulletin = date(
-                int(m.group(1)),
-                int(m.group(2)),
-                int(m.group(3))
-            )
-        except ValueError:
-            pass
+    date_bulletin = date_publication(document)
 
     for table in doc.tables:
+
         lignes = []
 
         for row in table.rows:
@@ -209,6 +256,7 @@ def extraire_lignes_docx(doc, document):
                 normaliser(cell.text)
                 for cell in row.cells
             ]
+
             lignes.append(cellules)
 
         if not lignes:
@@ -232,18 +280,29 @@ def extraire_lignes_docx(doc, document):
             continue
 
         for cellules in lignes[1:]:
+
             try:
+
                 if jeunesse:
+
                     if len(cellules) < 9:
                         continue
 
-                    date_match = analyser_date(cellules[3])
+                    date_match = analyser_date(
+                        cellules[3]
+                    )
 
                     if not date_match:
                         continue
 
-                    visiteur = cellules[4] + " " + cellules[5]
-                    domicile = cellules[6] + " " + cellules[7]
+                    visiteur = (
+                        cellules[4] + " " + cellules[5]
+                    )
+
+                    domicile = (
+                        cellules[6] + " " + cellules[7]
+                    )
+
                     stade = cellules[8]
 
                     categories = [
@@ -253,24 +312,38 @@ def extraire_lignes_docx(doc, document):
                     ]
 
                 else:
+
                     if len(cellules) < 7:
                         continue
 
-                    date_match = analyser_date(cellules[1])
+                    date_match = analyser_date(
+                        cellules[1]
+                    )
 
                     if not date_match:
                         continue
 
-                    visiteur = cellules[2] + " " + cellules[3]
-                    domicile = cellules[4] + " " + cellules[5]
+                    visiteur = (
+                        cellules[2] + " " + cellules[3]
+                    )
+
+                    domicile = (
+                        cellules[4] + " " + cellules[5]
+                    )
+
                     stade = cellules[6]
 
                     categories = [
                         ("Seniors", cellules[0])
                     ]
 
-                equipe_visiteur = identifier_equipe(visiteur)
-                equipe_domicile = identifier_equipe(domicile)
+                equipe_visiteur = identifier_equipe(
+                    visiteur
+                )
+
+                equipe_domicile = identifier_equipe(
+                    domicile
+                )
 
                 if not equipe_visiteur and not equipe_domicile:
                     continue
@@ -284,24 +357,34 @@ def extraire_lignes_docx(doc, document):
                     avertissements.append({
                         "document": document["document"],
                         "date_lue": date_match.isoformat(),
-                        "raison": "Date éloignée de la date du bulletin"
+                        "raison": (
+                            "Date éloignée de la date "
+                            "du bulletin ou publication inconnue"
+                        )
                     })
 
                 for categorie, texte_heure in categories:
-                    heure = analyser_heure(texte_heure)
+
+                    heure = analyser_heure(
+                        texte_heure
+                    )
 
                     if not heure:
                         continue
 
-                    for club, cote in [
+                    equipes = [
                         (equipe_visiteur, "visiteur"),
                         (equipe_domicile, "domicile")
-                    ]:
+                    ]
+
+                    for club, cote in equipes:
+
                         if not club:
                             continue
 
                         adversaire = (
-                            domicile if cote == "visiteur"
+                            domicile
+                            if cote == "visiteur"
                             else visiteur
                         )
 
@@ -316,34 +399,48 @@ def extraire_lignes_docx(doc, document):
                             "document": document["document"],
                             "url": document["url"],
                             "statut": (
-                                "à vérifier" if suspecte
-                                else statut_match(date_match, heure)
+                                "à vérifier"
+                                if suspecte
+                                else statut_match(
+                                    date_match,
+                                    heure
+                                )
                             )
                         })
 
             except Exception as e:
-                print("Erreur ligne:", e)
+                print(
+                    "Erreur pendant l'analyse d'une ligne:",
+                    e
+                )
 
     return resultats, avertissements
 
+
 def main():
+
     documents = trouver_documents()
 
     resultats = []
     avertissements = []
+
     analyses = 0
     erreurs = 0
-    non_supportes = 0
 
     for document in documents:
+
         nom = document["document"].lower()
-        contenu = telecharger(document["url"])
+
+        contenu = telecharger(
+            document["url"]
+        )
 
         if not contenu:
             erreurs += 1
             continue
 
         if nom.endswith(".docx"):
+
             doc = extraire_docx(contenu)
 
             if doc is None:
@@ -357,9 +454,11 @@ def main():
 
             resultats.extend(matches)
             avertissements.extend(alertes)
+
             analyses += 1
 
         elif nom.endswith(".pdf"):
+
             extraire_pdf(contenu)
             analyses += 1
 
@@ -381,6 +480,7 @@ def main():
         "w",
         encoding="utf-8"
     ) as f:
+
         json.dump(
             rapport,
             f,
@@ -393,6 +493,7 @@ def main():
         "w",
         encoding="utf-8"
     ) as f:
+
         json.dump(
             documents,
             f,
@@ -403,8 +504,10 @@ def main():
     print("Surveillance terminée")
     print("Documents:", len(documents))
     print("Documents analysés:", analyses)
+    print("Erreurs:", erreurs)
     print("Matchs trouvés:", len(resultats))
     print("Dates à vérifier:", len(avertissements))
+
 
 if __name__ == "__main__":
     main()
