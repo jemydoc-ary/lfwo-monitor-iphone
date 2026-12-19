@@ -30,3 +30,9 @@ jobs:
 
       - name: Verifier le site LFWO
         run: python monitor.py
+      - name: Sauvegarder le catalogue
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalogue-lfwo
+          path: data/catalogue.json
+          retention-days: 7
